@@ -106,6 +106,45 @@ function buildDanfceHtml(sale, nfce, issuer, config) {
   </body></html>`;
 }
 
+/** Cupom sem valor fiscal (80 mm): venda concluída pelo botão F8, sem NFC-e. */
+function buildNonFiscalHtml(sale, config) {
+  const lines = sale.items.map((it, i) => `
+    <tr><td colspan="3">${String(i + 1).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
+    <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
+        <td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
+        <td class="r">${receiptMoney(it.quantity * it.unit_price - (it.discount || 0))}</td></tr>`).join('');
+  const pays = sale.payments.map((p) => `<tr><td>${receiptEsc(PAY_LABEL[p.method] || p.label || p.method)}</td><td class="r">${receiptMoney(p.amount)}</td></tr>`).join('');
+  const when = new Date(sale.sold_at).toLocaleString('pt-BR');
+  const qtd = sale.items.reduce((s, it) => s + Number(it.quantity), 0);
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${RECEIPT_CSS}
+    .box { border: 1.5px solid #000; padding: 4px 0; margin: 6px 0; text-align: center }
+    .box b { display: block; font-size: 14px; letter-spacing: .5px } .sm { font-size: 9.5px }</style></head><body>
+    <h1>${receiptEsc(config.storeName || '')}</h1>
+    <div class="c sm">${receiptEsc(config.storeDoc || '')}</div>
+    <div class="box"><b>CUPOM SEM VALOR FISCAL</b><span class="sm">NÃO É DOCUMENTO FISCAL</span></div>
+    <table>
+      <tr><td>Venda nº</td><td class="r b">${receiptEsc(sale.number)}</td></tr>
+      <tr><td>Data/hora</td><td class="r">${when}</td></tr>
+      <tr><td>Caixa</td><td class="r">${receiptEsc(config.terminal)}</td></tr>
+      <tr><td>Operador</td><td class="r">${receiptEsc(sale.operator_name)}</td></tr>
+      <tr><td>Cliente</td><td class="r">${receiptEsc(sale.customer_name || 'Consumidor final')}</td></tr>
+      ${sale.customer_doc ? `<tr><td>CPF/CNPJ</td><td class="r">${receiptEsc(sale.customer_doc)}</td></tr>` : ''}
+    </table>
+    <hr><table><tr><td class="b">Cód / Descrição</td><td></td><td></td></tr>
+    <tr><td class="b">Qtde Un x Vl Unit</td><td class="r b">Desc</td><td class="r b">Total</td></tr>${lines}</table><hr>
+    <table>
+      <tr><td>Qtde. de itens</td><td class="r">${sale.items.length} (${Number(qtd).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} un.)</td></tr>
+      <tr><td>Subtotal</td><td class="r">${receiptMoney(sale.subtotal)}</td></tr>
+      ${sale.discount_total ? `<tr><td>Descontos</td><td class="r">-${receiptMoney(sale.discount_total)}</td></tr>` : ''}
+      <tr><td class="big">TOTAL R$</td><td class="r big">${receiptMoney(sale.total)}</td></tr>
+    </table><hr>
+    <table><tr><td class="b">FORMA DE PAGAMENTO</td><td class="r b">VALOR R$</td></tr>${pays}<tr><td>Troco</td><td class="r">${receiptMoney(sale.change)}</td></tr></table>
+    <div class="box"><b>NÃO É DOCUMENTO FISCAL</b><span class="sm">Não substitui a NFC-e · Não vale como comprovante fiscal</span></div>
+    <div class="c">Obrigado pela preferência!</div>
+    <div class="c sm" style="margin-top:4px">Consart Starter · Consart ERP</div>
+  </body></html>`;
+}
+
 function buildClosingHtml(summary, counted, config) {
   const rows = Object.keys(summary.expected).map((k) => `
     <tr><td>${receiptEsc(k)}</td><td class="r">${receiptMoney(summary.expected[k])}</td><td class="r">${receiptMoney(counted[k])}</td></tr>`).join('');

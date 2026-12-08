@@ -15,4 +15,4 @@ export {
 } from './pdvStarterCash.repository.js';
 export { createSale, listSales, findSaleByUuid } from './pdvStarterSales.repository.js';
 export { isNfceEnabled, emitSaleNfce, nfceView, getIssuerForReceipt } from './pdvStarterNfce.repository.js';
-export { PAYMENT_METHODS } from './pdvStarter.constants.js';
+export { PAYMENT_METHODS, NFCE_NON_FISCAL } from './pdvStarter.constants.js';

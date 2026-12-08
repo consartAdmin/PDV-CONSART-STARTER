@@ -404,11 +404,14 @@ async function loadServerConfig() {
   const res = await api('GET', '/api/pdv/config');
   if (!res.ok || !res.data?.data) return;
   const nfce = res.data.data.nfce || { enabled: false };
-  state.config = { ...state.config, nfce };
+  const features = res.data.data.features || {};
+  state.config = { ...state.config, nfce, features };
   await window.pdv.write('config', state.config);
 }
 
 const nfceOn = () => Boolean(state.config.nfce?.enabled);
+// "Cupom sem valor fiscal": só quando o ERP sabe gravar a venda sem emitir NFC-e
+const nonFiscalOn = () => Boolean(state.config.features?.non_fiscal);
 
 /* ── Telas ─────────────────────────────────────────────────────────── */
 function render() {
@@ -479,7 +482,7 @@ function renderHeaderOnly() {
 }
 
 function keysBar() {
-  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
+  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F8', 'Sem valor fiscal'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
   return `<footer class="kb">${k.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('')}<span class="sp"></span>
     <span class="ver">Consart Starter v${esc(state.version || '1.0')} · Fila: <b id="fila">${state.queue.length}</b></span></footer>`;
 }
@@ -521,6 +524,7 @@ function viewSale() {
     <div class="total"><span>TOTAL A PAGAR</span><b>${money(t.total)}</b><small>${state.cart.length ? `${state.cart.length} produto(s)` : 'Nenhum item'}</small></div>
     <div class="pays">${PAYMENT_METHODS.slice(0, 4).map((m, i) => `<div class="pay" data-pay="${m.code}">${icon(m.icon, 22)}<b>${m.short}</b><kbd>${i + 1}</kbd></div>`).join('')}</div>
     <div class="fin ${state.cart.length ? '' : 'disabled'}" data-act="finish">Finalizar venda <kbd>F10</kbd></div>
+    <div class="nfb ${state.cart.length && nonFiscalOn() ? '' : 'disabled'}" data-act="nonfiscal"${nonFiscalOn() ? '' : ' title="O ERP desta loja ainda não aceita venda sem valor fiscal. Atualize o ERP."'}>${icon('receipt', 18)}<span><b>Cupom sem valor fiscal</b><small>Conclui a venda sem emitir NFC-e</small></span><kbd>F8</kbd></div>
     <div class="park ${state.cart.length ? '' : 'disabled'}" data-act="park">${icon('save', 16)}Salvar venda para concluir depois<kbd>F9</kbd></div>
     <div class="acts"><span data-act="discount">${icon('tag', 15)}Desconto</span><span data-act="remove">${icon('del', 15)}Remover item</span><span class="red" data-act="cancel">${icon('x', 15)}Cancelar venda</span></div>
   </div></main>`;
@@ -543,6 +547,7 @@ function viewHistory() {
   const list = state.history.filter((h) => !state.session || h.session_id === state.session.session_id);
   const pill = (h) => (h.status === 'SINCRONIZADA' ? '<span class="pill g">No ERP</span>' : h.status === 'ERRO' ? `<span class="pill r" title="${esc(h.error)}">Erro</span>` : '<span class="pill y">Na fila</span>');
   const nfcePill = (h) => {
+    if (h.non_fiscal) return '<span class="pill y" title="Concluída com cupom sem valor fiscal: não emite NFC-e">Sem valor fiscal</span>';
     if (!nfceOn()) return '';
     const st = h.nfce?.status;
     if (st === 'AUTORIZADA') return `<span class="pill g" title="Chave ${esc(h.nfce.key)}">NFC-e ${esc(h.nfce.number)}</span>`;
@@ -552,7 +557,7 @@ function viewHistory() {
   };
   // Série, número e ambiente da NFC-e (o ambiente vem da nota ou, antes da 1ª tentativa, do emitente)
   const nfceInfo = (h) => {
-    if (!nfceOn()) return '';
+    if (!nfceOn() || h.non_fiscal) return '';
     const n = h.nfce || {};
     const env = n.environment || state.config.nfce?.issuer?.environment;
     const parts = [];
@@ -563,7 +568,7 @@ function viewHistory() {
   };
   const RETRANSMIT = ['REJEITADA', 'ERRO', 'DENEGADA', 'PROCESSANDO'];
   const nfceBtn = (h) => {
-    if (!nfceOn() || h.status !== 'SINCRONIZADA' || h.nfce?.status === 'AUTORIZADA' || h.nfce?.status === 'CANCELADA') return '';
+    if (!nfceOn() || h.non_fiscal || h.status !== 'SINCRONIZADA' || h.nfce?.status === 'AUTORIZADA' || h.nfce?.status === 'CANCELADA') return '';
     const again = RETRANSMIT.includes(h.nfce?.status) || h.nfce?.number != null;
     return `<span class="btn${again ? ' warn' : ''}" data-nfce="${esc(h.pdv_uuid)}">${icon('cloud', 14)} ${again ? 'Retransmitir' : 'Emitir NFC-e'}</span> `;
   };
@@ -692,7 +697,7 @@ function viewClosing() {
     <div class="kpis"><div class="kp"><span>Vendas</span><b>${ind.sales}</b><small>${ind.canceled} cancelada(s)</small></div>
       <div class="kp"><span>Faturamento</span><b>${money(ind.total)}</b><small>${state.queue.length ? `<span style="color:#d97706">${state.queue.length} venda(s) ainda na fila</span>` : 'Tudo sincronizado'}</small></div>
       <div class="kp"><span>Ticket médio</span><b>${money(ind.ticket)}</b><small>${ind.cash_sales} venda(s) em dinheiro</small></div>
-      <div class="kp"><span>NFC-e</span><b>${ind.nfce_authorized} / ${ind.sales}</b>${nfceOn() ? (ind.nfce_authorized < ind.sales ? `<small class="warn">${ind.sales - ind.nfce_authorized} sem NFC-e: emita pela tela Vendas</small>` : '<small>Todas as vendas com NFC-e</small>') : '<small class="warn">NFC-e desligada no ERP</small>'}</div></div>
+      <div class="kp"><span>NFC-e</span><b>${ind.nfce_authorized} / ${ind.sales - (ind.non_fiscal || 0)}</b>${nfceOn() ? (ind.nfce_authorized < ind.sales - (ind.non_fiscal || 0) ? `<small class="warn">${ind.sales - (ind.non_fiscal || 0) - ind.nfce_authorized} sem NFC-e: emita pela tela Vendas</small>` : '<small>Todas as vendas fiscais com NFC-e</small>') : '<small class="warn">NFC-e desligada no ERP</small>'}${ind.non_fiscal ? `<small>${ind.non_fiscal} com cupom sem valor fiscal</small>` : ''}</div></div>
     <div class="fxg"><div class="sec"><div class="sh"><b>Conferência por forma de pagamento</b><span class="sp"></span><span class="mut">Digite o valor contado</span></div>
       <div class="ct"><div class="ch"><span>Forma</span><span>Sistema</span><span>Contado</span><span>Diferença</span></div>${rows}
       <div class="cr tot"><span></span><span>Total</span><b>${money(totExp)}</b><b style="padding-left:12px">${money(totCnt)}</b><span class="df ${Math.abs(totCnt - totExp) < 0.005 ? 'okk' : 'neg'}">${money(totCnt - totExp)}</span></div></div></div>
@@ -814,6 +819,7 @@ async function action(act) {
     case 'remove': return removeItem(state.selected);
     case 'cancel': return confirmCancel();
     case 'finish': return showPayment();
+    case 'nonfiscal': return showPayment(null, { nonFiscal: true });
     case 'park': return showParkSale();
     case 'open-cash': return showOpenCash();
     case 'close-cash': return closeCash();
@@ -875,6 +881,7 @@ document.addEventListener('keydown', (e) => {
     F5: () => showCustomer(),
     F6: () => showCashMovement('SANGRIA'),
     F7: () => showCashMovement('SUPRIMENTO'),
+    F8: () => showPayment(null, { nonFiscal: true }),
     F9: () => showParkSale(),
     F10: () => showPayment(),
     Delete: () => removeItem(state.selected),
@@ -1053,12 +1060,13 @@ function showCashMovement(type) {
 }
 
 /* ── Pagamento ─────────────────────────────────────────────────────── */
-function showPayment(method) {
+function showPayment(method, { nonFiscal = false } = {}) {
   if (!state.cart.length) return toast('Adicione itens antes de finalizar.');
+  if (nonFiscal && !nonFiscalOn()) return toast('O ERP desta loja ainda não aceita venda sem valor fiscal. Atualize o ERP.', 'err');
   if (!state.session) return showOpenCash();
   const t = cartTotals();
   if (t.total < 0) return toast('Desconto maior que o total.', 'err');
-  if (!state.pay) state.pay = { method: method || 'DINHEIRO', entry: '', payments: [], print: true };
+  if (!state.pay) state.pay = { method: method || 'DINHEIRO', entry: '', payments: [], print: true, nonFiscal };
   if (method) state.pay.method = method;
   renderPayment();
   return null;
@@ -1081,7 +1089,8 @@ function renderPayment() {
     ? [...new Set([remaining, Math.ceil(remaining / 10) * 10, Math.ceil(remaining / 50) * 50, Math.ceil(remaining / 100) * 100])].filter((v) => v > 0).slice(0, 4)
     : [remaining];
   const done = remaining <= 0 && p.payments.length;
-  openModal(`${modalHead('Pagamento', `${state.cart.length} produto(s) · ${esc(state.customer.name || 'Consumidor final')}${state.customer.doc ? ` · CPF ${esc(state.customer.doc)}` : ''}`)}
+  openModal(`${modalHead(p.nonFiscal ? 'Pagamento · Cupom sem valor fiscal' : 'Pagamento', `${state.cart.length} produto(s) · ${esc(state.customer.name || 'Consumidor final')}${state.customer.doc ? ` · CPF ${esc(state.customer.doc)}` : ''}`)}
+    ${p.nonFiscal ? `<div class="nfbar">${icon('receipt', 18)}<span><b>Venda sem NFC-e.</b> Ao concluir, imprime o <b>Cupom sem valor fiscal</b>. A venda vai para o ERP normalmente (estoque e caixa).</span><span class="sw" data-tofiscal>Trocar para NFC-e</span></div>` : ''}
     <div class="pmb"><div class="pml">${PAYMENT_METHODS.map((m) => `<div class="pt ${p.method === m.code ? 'on' : ''}" data-m="${m.code}">${icon(m.icon, 22)}<div><b>${m.label}</b><span>${m.sub}</span></div></div>`).join('')}
       <span class="mut" style="font-size:11.5px;text-align:center;margin-top:4px"><kbd>↑</kbd> <kbd>↓</kbd> trocam a forma · números digitam o valor</span></div>
     <div class="pmc"><div class="lbl">${done ? 'Pagamento completo' : `Valor em ${esc(PAYMENT_METHODS.find((m) => m.code === p.method).label.toLowerCase())}`}</div>
@@ -1094,9 +1103,9 @@ function renderPayment() {
       <div class="tl"><span>Total pago</span><b>${money(paid)}</b></div><div class="tl"><span>Restante</span><b>${money(remaining)}</b></div>
       <div class="troco"><span>TROCO</span><b>${money(change)}</b></div>
       <div class="opt"><span class="cb ${p.print ? 'on' : 'off'}" data-print>${p.print ? icon('check', 14, '#fff') : ''}</span>Imprimir cupom
-        <span class="dis" style="margin-left:14px">NFC-e: próxima etapa</span></div></div></div>
+        ${p.nonFiscal ? '<span class="nftag">Sem valor fiscal</span>' : ''}</div></div></div>
     <div class="mf"><div class="btn" data-close>Voltar <kbd>Esc</kbd></div><div class="sp"></div>
-      ${done ? `<div class="btn pri big" id="conclude">${icon('check', 18, '#fff')} Concluir venda <kbd>Enter</kbd></div>` : `<div class="btn pri big" id="addpay">${icon('plus', 18, '#fff')} Lançar ${money(entryValue)} <kbd>Enter</kbd></div>`}</div>`, { width: 1080 });
+      ${done ? `<div class="btn pri big${p.nonFiscal ? ' nfc' : ''}" id="conclude">${icon(p.nonFiscal ? 'printer' : 'check', 18, '#fff')} ${p.nonFiscal ? 'Concluir e imprimir cupom' : 'Concluir venda'} <kbd>Enter</kbd></div>` : `<div class="btn pri big" id="addpay">${icon('plus', 18, '#fff')} Lançar ${money(entryValue)} <kbd>Enter</kbd></div>`}</div>`, { width: 1080 });
 
   const m = $('#modal');
   m.querySelectorAll('[data-m]').forEach((el) => el.addEventListener('click', () => { p.method = el.dataset.m; p.entry = ''; renderPayment(); }));
@@ -1104,6 +1113,7 @@ function renderPayment() {
   m.querySelectorAll('[data-q]').forEach((el) => el.addEventListener('click', () => { addPayment(Number(el.dataset.q)); }));
   m.querySelectorAll('[data-del]').forEach((el) => el.addEventListener('click', () => { p.payments.splice(Number(el.dataset.del), 1); renderPayment(); }));
   m.querySelector('[data-print]').addEventListener('click', () => { p.print = !p.print; renderPayment(); });
+  m.querySelector('[data-tofiscal]')?.addEventListener('click', () => { p.nonFiscal = false; renderPayment(); });
   $('#addpay')?.addEventListener('click', () => addPayment(entryValue));
   $('#conclude')?.addEventListener('click', concludeSale);
 }
@@ -1170,7 +1180,9 @@ async function concludeSale() {
         ...(it.product_grade_id ? { product_grade_id: it.product_grade_id, grade_id: it.grade_id, grade_name: it.grade_name } : {}),
       })),
       payments: state.pay.payments.map((p) => ({ method: p.method, amount: p.amount })),
+      ...(state.pay.nonFiscal ? { fiscal: false } : {}),
     };
+    const nonFiscal = Boolean(state.pay.nonFiscal);
     const record = {
       pdv_uuid: pdvUuid,
       number: `${state.config.terminal}-${String(seq).padStart(6, '0')}`,
@@ -1178,6 +1190,8 @@ async function concludeSale() {
       sold_at: soldAt,
       operator_name: state.user.full_name,
       customer_doc: state.customer.doc,
+      customer_name: state.customer.name || '',
+      non_fiscal: nonFiscal,
       items: payload.items,
       payments: state.pay.payments,
       subtotal: t.subtotal,
@@ -1202,7 +1216,7 @@ async function concludeSale() {
     const trocoMsg = change > 0 ? ` · TROCO ${money(change)}` : '';
 
     // NFC-e: com o ERP no ar, envia a venda agora e imprime o DANFE NFC-e autorizado
-    if (nfceOn() && state.token && state.online !== false) {
+    if (nfceOn() && !nonFiscal && state.token && state.online !== false) {
       showBusy('Emitindo NFC-e…', change > 0 ? `TROCO ${money(change)}` : 'Aguardando a autorização da SEFAZ');
       await syncQueue();
       closeModal();
@@ -1215,7 +1229,7 @@ async function concludeSale() {
       return;
     }
 
-    toast(`Venda concluída${trocoMsg}`, 'ok');
+    toast(`${nonFiscal ? 'Venda concluída · cupom sem valor fiscal' : 'Venda concluída'}${trocoMsg}`, 'ok');
     if (shouldPrint) printReceipt(record);
     syncQueue();
   } finally {
@@ -1227,7 +1241,7 @@ async function printReceipt(record) {
   const authorized = record.nfce?.status === 'AUTORIZADA';
   const html = authorized
     ? buildDanfceHtml(record, record.nfce, state.config.nfce?.issuer || {}, state.config)
-    : buildReceiptHtml(record, state.config, nfceOn());
+    : record.non_fiscal ? buildNonFiscalHtml(record, state.config) : buildReceiptHtml(record, state.config, nfceOn());
   const res = await window.pdv.printHtml({ html, printer: state.config.printer || null });
   if (!res?.ok && res?.reason && res.reason !== 'cancelled') toast(`Não foi possível imprimir: ${res.reason}`, 'err');
 }

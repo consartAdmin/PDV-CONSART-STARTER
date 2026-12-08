@@ -9,7 +9,7 @@
 
 import bwipjs from 'bwip-js';
 import pool from '../../config/db.js';
-import { TB_SALES, TB_SALES_ITEMS } from './pdvStarter.constants.js';
+import { TB_SALES, TB_SALES_ITEMS, NFCE_NON_FISCAL } from './pdvStarter.constants.js';
 import { toMoney, pdvError } from './pdvStarter.utils.js';
 import {
   request as apiRequest,
@@ -332,7 +332,7 @@ async function applyRecord(sale, record) {
 }
 
 async function emitLocked(sale) {
-  if (sale.nfce_status === 'AUTORIZADA' || sale.nfce_status === 'CANCELADA') return sale;
+  if (['AUTORIZADA', 'CANCELADA', NFCE_NON_FISCAL].includes(sale.nfce_status)) return sale;
 
   await pool.query(`UPDATE ${TB_SALES} SET nfce_attempts = COALESCE(nfce_attempts, 0) + 1 WHERE sale_id = $1`, [sale.sale_id]);
 

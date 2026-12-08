@@ -13,6 +13,9 @@ export const TB_CASH_MOVEMENTS = 'public."pdvCashMovements"';
 
 export const ORIGIN = 'CONSART_STARTER';
 
+// nfce_status das vendas concluídas com "Cupom sem valor fiscal" (nunca emitem NFC-e)
+export const NFCE_NON_FISCAL = 'SEM_VALOR_FISCAL';
+
 export const PAYMENT_METHODS = Object.freeze([
   { code: 'DINHEIRO', label: 'Dinheiro' },
   { code: 'PIX', label: 'PIX' },
