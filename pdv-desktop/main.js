@@ -70,15 +70,32 @@ ipcMain.handle('api:request', async (_e, { method = 'GET', url, token, body, tim
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${base}${url}`, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller.signal,
-    });
+    // Redirecionamentos seguidos à mão: o fetch troca POST por GET num 301/302, e o login
+    // chegava ao ERP como GET (resposta "Faça login no caixa"). Aqui método e corpo se mantêm.
+    let target = `${base}${url}`;
+    let res;
+    for (let hop = 0; ; hop += 1) {
+      res = await fetch(target, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      const location = res.headers.get('location');
+      if (![301, 302, 303, 307, 308].includes(res.status) || !location || hop >= 4) break;
+      const next = new URL(location, target);
+      if (next.origin !== new URL(target).origin && !(next.host === new URL(target).host && next.protocol === 'https:')) break;
+      target = next.href;
+      // O ERP mudou de endereço (ex.: http → https): grava o novo para as próximas chamadas
+      if (target.endsWith(url) && (res.status === 301 || res.status === 308)) {
+        const newBase = target.slice(0, -url.length).replace(/\/+$/, '');
+        if (newBase && newBase !== base) writeStore('config', { ...config, apiUrl: newBase });
+      }
+    }
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = { message: text.slice(0, 300) }; }
