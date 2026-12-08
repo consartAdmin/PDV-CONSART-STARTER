@@ -90,6 +90,31 @@ ipcMain.handle('api:request', async (_e, { method = 'GET', url, token, body, tim
   }
 });
 
+/* ── Ativação por chave do PDV (api-consart-fiscal) ─────────────────── */
+// Um único instalador para todos os clientes: a chave diz de qual empresa é o caixa e qual é o ERP dela.
+const DEFAULT_FISCAL_URL = 'https://api.producao.consart.com.br';
+
+ipcMain.handle('activation:activate', async (_e, { key, fiscalUrl, timeoutMs = 15000 }) => {
+  const base = String(fiscalUrl || DEFAULT_FISCAL_URL).replace(/\/+$/, '');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/v1/pdv/activate`, {
+      method: 'POST',
+      headers: { 'x-pdv-key': String(key || '').trim() },
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = { message: text.slice(0, 300) }; }
+    return { ok: res.ok, status: res.status, data };
+  } catch (error) {
+    return { ok: false, offline: true, status: 0, data: { message: `Sem conexão com a Consart (${error.name === 'AbortError' ? 'tempo esgotado' : error.message}).` } };
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 /* ── Login sem internet: hash da última senha válida (scrypt) ──────── */
 ipcMain.handle('auth:remember', (_e, { username, password, user }) => {
   const users = readStore('users', {}) || {};

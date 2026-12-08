@@ -335,6 +335,46 @@ async function boot() {
   state.parked = (await window.pdv.read('parked', [])) || [];
   if (!state.config.apiUrl) return showSetup(true);
   renderLogin();
+  if (state.config.activationKey) recheckActivation();
+}
+
+/* ── Ativação por chave do PDV ─────────────────────────────────────── */
+const fmtCnpj = (v) => String(v || '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+
+/** Dados da empresa e do ERP vindos da ativação, no formato da config do caixa. */
+function configFromActivation(data) {
+  const c = data.company || {};
+  const a = c.address || {};
+  const address = [a.street && `${a.street}, ${a.number || 's/n'}`, a.district, a.city && `${a.city}/${a.state}`].filter(Boolean).join(' - ');
+  return {
+    apiUrl: String(data.pdv?.erpUrl || '').replace(/\/+$/, ''),
+    storeName: c.tradeName || c.name || '',
+    storeDoc: [`CNPJ ${fmtCnpj(c.cnpj)}`, address].filter(Boolean).join(' · '),
+    companyCnpj: c.cnpj || '',
+    keyLabel: data.key?.label || '',
+    activatedAt: new Date().toISOString(),
+  };
+}
+
+/** A cada abertura: confere se a chave segue válida e se o ERP mudou. Sem internet, segue como está. */
+async function recheckActivation() {
+  const r = await window.pdv.activate({ key: state.config.activationKey, fiscalUrl: state.config.fiscalUrl });
+  if (r.offline) return;
+  if (r.status === 401 || r.status === 403) {
+    state.config = { ...state.config, apiUrl: '', activationKey: '' };
+    await window.pdv.write('config', state.config);
+    toast('A chave deste caixa foi revogada. Informe uma nova chave.', 'err');
+    if (!state.user) showSetup(true);
+    return;
+  }
+  if (!r.ok) return;
+  const fresh = configFromActivation(r.data);
+  if (!fresh.apiUrl) return;
+  const { activatedAt, ...changes } = fresh;
+  if (Object.entries(changes).some(([k, v]) => state.config[k] !== v)) {
+    state.config = { ...state.config, ...changes };
+    await window.pdv.write('config', state.config);
+  }
 }
 
 async function afterLogin() {
@@ -1231,7 +1271,7 @@ function renderLogin() {
   $('#root').innerHTML = `<div class="lg"><div class="lgl"><div class="lgb">${logo(88)}<div><div class="w1">CONSART</div><div class="w2">STARTER</div><div class="w3">FRENTE DE CAIXA</div></div></div>
     <h2>Venda rápida, conectada<br>ao seu ERP.</h2>
     <ul><li>${icon('zap', 18, '#86efac')}Leitor de código de barras e atalhos de teclado</li><li>${icon('wifi', 18, '#86efac')}Continua vendendo sem internet e sincroniza depois</li><li>${icon('shield', 18, '#86efac')}Cada venda baixa o estoque no Consart ERP</li><li>${icon('chart', 18, '#86efac')}Abertura, sangria e fechamento de caixa conferidos</li></ul>
-    <div class="lgf">${esc(state.config.storeName || 'BH3 Distribuidora')} · ${esc(state.config.terminal || '')} · v${esc(state.version || '1.0.0')}</div></div>
+    <div class="lgf">${esc(state.config.storeName || 'Consart Starter')} · ${esc(state.config.terminal || '')} · v${esc(state.version || '1.0.0')}</div></div>
     <div class="lgr"><form class="lgc" id="lf"><h3>Entrar no caixa</h3><p>Use seu usuário do PDV cadastrado no ERP.</p>
       <label>Operador</label><div class="in">${icon('user', 18, '#64748b')}<input name="username" autocomplete="username" value="${esc(localStorage.getItem('pdv-last-user') || '')}"></div>
       <label>Senha</label><div class="in">${icon('lock', 18, '#64748b')}<input name="password" type="password" autocomplete="current-password"></div>
@@ -1275,10 +1315,14 @@ async function showSetup(firstRun) {
   const c = state.config;
   openModal(`${modalHead(firstRun ? 'Configurar este caixa' : 'Ajustes do caixa', 'Fica salvo neste computador', !firstRun)}
     <form class="fm" id="sf">
-      <label>Endereço do ERP</label><div class="in"><input name="apiUrl" value="${esc(c.apiUrl || '')}" placeholder="https://seu-erp.run.app"></div>
-      <span class="hint">O mesmo endereço que você usa para abrir o Consart ERP no navegador.</span>
+      <label>Chave do PDV</label><div class="in"><input name="activationKey" value="${esc(c.activationKey || '')}" placeholder="pdv_..." autocomplete="off" spellcheck="false"></div>
+      <span class="hint">${c.activationKey && c.companyCnpj ? `Ativado para ${esc(c.storeName || '')} (CNPJ ${esc(fmtCnpj(c.companyCnpj))})${c.keyLabel ? ` · ${esc(c.keyLabel)}` : ''}.` : 'Peça a chave à Consart. Ela traz os dados da empresa e o endereço do ERP.'}</span>
+      <details ${c.apiUrl && !c.activationKey ? 'open' : ''}><summary class="hint" style="cursor:pointer">Sem chave: informar o endereço do ERP</summary>
+        <label>Endereço do ERP</label><div class="in"><input name="apiUrl" value="${esc(c.activationKey ? '' : c.apiUrl || '')}" placeholder="https://seu-erp.run.app"></div>
+        <span class="hint">O mesmo endereço que você usa para abrir o Consart ERP no navegador. Só é usado sem chave.</span>
+      </details>
       <label>Nome deste caixa</label><div class="in"><input name="terminal" value="${esc(c.terminal || 'CAIXA-01')}"></div>
-      <label>Nome da loja (sai no cupom)</label><div class="in"><input name="storeName" value="${esc(c.storeName || 'BH3 DISTRIBUIDORA')}"></div>
+      <label>Nome da loja (sai no cupom)</label><div class="in"><input name="storeName" value="${esc(c.storeName || '')}" placeholder="Vem da chave do PDV"></div>
       <label>CNPJ / endereço (sai no cupom)</label><div class="in"><input name="storeDoc" value="${esc(c.storeDoc || '')}"></div>
       <label>Impressora do cupom</label><div class="in"><select name="printer"><option value="">Perguntar ao imprimir</option>${printers.map((p) => `<option ${p.name === c.printer ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       <div class="err" id="serr"></div></form>
@@ -1286,9 +1330,24 @@ async function showSetup(firstRun) {
   $('#sf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData($('#sf')).entries());
+    data.activationKey = String(data.activationKey || '').trim();
     data.apiUrl = String(data.apiUrl || '').trim().replace(/\/+$/, '');
     data.terminal = String(data.terminal || '').trim().toUpperCase() || 'CAIXA-01';
-    if (!/^https?:\/\//.test(data.apiUrl)) { $('#serr').textContent = 'Informe o endereço completo, começando com https://'; return; }
+    if (data.activationKey) {
+      $('#serr').textContent = 'Ativando…';
+      const r = await window.pdv.activate({ key: data.activationKey, fiscalUrl: state.config.fiscalUrl });
+      if (!r.ok) { $('#serr').textContent = r.status === 401 ? 'Chave inválida ou revogada.' : (r.data?.message || 'Não foi possível ativar.'); return; }
+      const activated = configFromActivation(r.data);
+      if (!activated.apiUrl) { $('#serr').textContent = 'Chave válida, mas a empresa ainda não tem o endereço do ERP cadastrado na Consart.'; return; }
+      // Nome da loja e CNPJ vêm da ativação, a menos que o operador tenha digitado outros
+      Object.assign(data, activated, {
+        storeName: data.storeName && data.storeName !== c.storeName ? data.storeName : activated.storeName,
+        storeDoc: data.storeDoc && data.storeDoc !== c.storeDoc ? data.storeDoc : activated.storeDoc,
+      });
+    } else {
+      if (!/^https?:\/\//.test(data.apiUrl)) { $('#serr').textContent = 'Informe a chave do PDV ou o endereço completo do ERP, começando com https://'; return; }
+      Object.assign(data, { companyCnpj: '', keyLabel: '', activatedAt: '' });
+    }
     state.config = { ...state.config, ...data };
     await window.pdv.write('config', state.config);
     const r = await api('GET', '/api/pdv/health');
