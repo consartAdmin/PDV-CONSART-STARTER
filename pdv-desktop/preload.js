@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('pdv', {
   read: (name, fallback) => ipcRenderer.invoke('store:read', name, fallback),
   write: (name, data) => ipcRenderer.invoke('store:write', name, data),
   api: (req) => ipcRenderer.invoke('api:request', req),
+  activate: (req) => ipcRenderer.invoke('activation:activate', req),
   rememberLogin: (data) => ipcRenderer.invoke('auth:remember', data),
   offlineLogin: (data) => ipcRenderer.invoke('auth:offline', data),
   printers: () => ipcRenderer.invoke('printers:list'),

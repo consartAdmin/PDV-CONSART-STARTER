@@ -6,10 +6,14 @@ App Electron da frente de caixa (PDV) ligado ao Consart ERP (backend da BH3, rot
 
 1. No GitHub, abra **Actions → Gerar instalador PDV (Consart Starter) → Run workflow**.
 2. Quando terminar, baixe **consart-starter-instalador** em *Artifacts* e rode o `.exe` no PC do caixa.
-3. Na primeira abertura, informe o **endereço do ERP** (o mesmo do navegador), o nome do caixa (ex.: `CAIXA-01`), a loja e a impressora do cupom.
+3. Na primeira abertura, informe a **chave do PDV**, o nome do caixa (ex.: `CAIXA-01`) e a impressora do cupom.
+   A chave é criada na api-consart-fiscal (painel → Empresa → aba **PDV** → *Nova chave*) e traz a empresa (nome, CNPJ, endereço) e o endereço do ERP do cliente.
+   Sem chave, ainda dá para informar o endereço do ERP à mão em *Sem chave: informar o endereço do ERP*.
 4. Entre com um usuário cadastrado em **Usuários do PDV** no ERP (`/pdv_logins`).
 
 ## O que faz
+
+- Um único instalador para todos os clientes: a chave do PDV diz de qual empresa é o caixa. A cada abertura o caixa confere a chave; se ela for revogada, pede uma nova. Se o endereço do ERP mudar na Consart, o caixa passa a usar o novo.
 
 - Login com os usuários do PDV do ERP (token de 14 h).
 - Abertura de caixa com fundo de troco, sangria (F6), suprimento (F7) e fechamento com conferência por forma de pagamento.
