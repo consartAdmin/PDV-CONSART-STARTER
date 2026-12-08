@@ -9,6 +9,7 @@ import {
   TB_CASH_MOVEMENTS,
   CASH_MOVEMENT_TYPES,
   PAYMENT_METHODS,
+  NFCE_NON_FISCAL,
 } from './pdvStarter.constants.js';
 import { toMoney, cleanText, pdvError } from './pdvStarter.utils.js';
 
@@ -92,6 +93,7 @@ export async function getSummary(sessionId) {
   let count = 0;
   let canceled = 0;
   let nfceAuthorized = 0;
+  let nonFiscal = 0;
   let cashSales = 0;
 
   for (const sale of sales) {
@@ -99,6 +101,7 @@ export async function getSummary(sessionId) {
     count += 1;
     total += Number(sale.total || 0);
     if (sale.nfce_status === 'AUTORIZADA') nfceAuthorized += 1;
+    if (sale.nfce_status === NFCE_NON_FISCAL) nonFiscal += 1;
     const payments = Array.isArray(sale.payments) ? sale.payments : [];
     for (const p of payments) {
       const code = byMethod[p.method] !== undefined ? p.method : 'OUTROS';
@@ -122,6 +125,7 @@ export async function getSummary(sessionId) {
     indicators: {
       sales: count,
       canceled,
+      non_fiscal: nonFiscal,
       total: toMoney(total),
       ticket: count ? toMoney(total / count) : 0,
       nfce_authorized: nfceAuthorized,

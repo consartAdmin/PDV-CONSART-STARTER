@@ -22,6 +22,7 @@ import {
   nfceView,
   getIssuerForReceipt,
   PAYMENT_METHODS,
+  NFCE_NON_FISCAL,
 } from '../repositories/pdvStarter/pdvStarter.index.js';
 import { verifyCredentials } from '../repositories/pdv_logins/pdv_logins.index.js';
 import { signPdvToken } from '../middleware/requirePdvAuth.js';
@@ -74,6 +75,8 @@ export async function getConfig(req, res) {
       payment_methods: PAYMENT_METHODS,
       server_time: new Date().toISOString(),
       nfce: { enabled, issuer },
+      // O caixa só mostra o botão "Cupom sem valor fiscal" quando o ERP anuncia este recurso
+      features: { non_fiscal: true },
     },
   });
 }
@@ -82,7 +85,7 @@ export async function getConfig(req, res) {
 const NFCE_WAIT_MS = Number(process.env.PDV_NFCE_WAIT_MS || 40000);
 
 async function emitWithLimit(sale) {
-  if (!isNfceEnabled() || !sale || ['AUTORIZADA', 'CANCELADA'].includes(sale.nfce_status)) return sale;
+  if (!isNfceEnabled() || !sale || ['AUTORIZADA', 'CANCELADA', NFCE_NON_FISCAL].includes(sale.nfce_status)) return sale;
   const emission = emitSaleNfce(sale.sale_id).catch((error) => {
     console.error('[pdvStarterController] NFC-e:', error);
     return sale;
@@ -207,6 +210,7 @@ export async function postSaleNfce(req, res) {
     if (!isNfceEnabled()) return res.status(409).json({ success: false, message: 'NFC-e desligada neste ERP.' });
     const sale = await findSaleByUuid(req.params.uuid);
     if (!sale) return res.status(404).json({ success: false, message: 'Venda não encontrada.' });
+    if (sale.nfce_status === NFCE_NON_FISCAL) return res.status(409).json({ success: false, message: 'Venda concluída com cupom sem valor fiscal: não emite NFC-e.' });
     const updated = await emitWithLimit(sale);
     return res.json({ success: true, nfce: nfceView(updated) });
   } catch (error) {

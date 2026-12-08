@@ -5,7 +5,7 @@
 
 import crypto from 'node:crypto';
 import pool from '../../config/db.js';
-import { TB_SALES, TB_SALES_ITEMS, ORIGIN, PAYMENT_CODES } from './pdvStarter.constants.js';
+import { TB_SALES, TB_SALES_ITEMS, ORIGIN, PAYMENT_CODES, NFCE_NON_FISCAL } from './pdvStarter.constants.js';
 import { resolveSaleIdStrategy } from './pdvStarterSchema.repository.js';
 import { debitSaleStock, recordHomologationMovements } from './pdvStarterStock.repository.js';
 import { isNfceEnabled, getIssuerForReceipt } from './pdvStarterNfce.repository.js';
@@ -79,6 +79,8 @@ function normalizeSale(payload) {
     troco: change,
     payments,
     items,
+    // Cupom sem valor fiscal: a venda entra no ERP (estoque e caixa) mas não emite NFC-e
+    fiscal: payload?.fiscal !== false,
   };
 }
 
@@ -100,7 +102,7 @@ async function insertSaleRow(client, sale, user) {
   ];
   const values = [
     sale.sold_at, sale.sold_at, new Date(), sale.customer_name, sale.customer_doc, sale.recebido, sale.troco,
-    'FECHADA', 'PENDENTE', sale.pdv_uuid, ORIGIN, sale.session_id, sale.terminal, user.pdv_user_id,
+    'FECHADA', sale.fiscal ? 'PENDENTE' : NFCE_NON_FISCAL, sale.pdv_uuid, ORIGIN, sale.session_id, sale.terminal, user.pdv_user_id,
     user.full_name, sale.subtotal, sale.discount, sale.total, JSON.stringify(sale.payments),
   ];
 
@@ -145,7 +147,8 @@ export async function createSale(payload, user) {
     if (!session) throw pdvError('Caixa da venda não encontrado.', 'SESSION_NOT_FOUND', 404);
   }
 
-  const homologation = await isHomologation();
+  // Homologação só vale para vendas com NFC-e; cupom sem valor fiscal é venda real e baixa estoque
+  const homologation = sale.fiscal && await isHomologation();
 
   const client = await pool.connect();
   try {

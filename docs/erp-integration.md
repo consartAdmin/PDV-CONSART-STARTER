@@ -28,6 +28,14 @@ app.use('/api/reports/pdv-sales', pdvSalesReportRoutes); // relatório de vendas
 
 Todas, menos `auth/login` e `health`, exigem o token (`middleware/requirePdvAuth.js`).
 
+### Cupom sem valor fiscal (PDV 1.9.0)
+
+O botão **Cupom sem valor fiscal** (F8) conclui a venda sem NFC-e. O caixa envia `"fiscal": false`
+em `POST /vendas`; o ERP grava a venda com `nfce_status = 'SEM_VALOR_FISCAL'`, baixa o estoque e
+entra no caixa normalmente, mas nunca emite NFC-e para ela (`POST /vendas/:uuid/nfce` responde 409).
+O resumo do caixa traz `indicators.non_fiscal`. O botão só fica ativo quando `GET /config`
+responde `features.non_fiscal: true`, então o ERP precisa ser atualizado antes de usar.
+
 ## Tabelas (criadas automaticamente pelos repositórios `*Schema`)
 
 - `public.pdv_logins` — usuários do PDV (tela `/pdv_logins` no ERP)
