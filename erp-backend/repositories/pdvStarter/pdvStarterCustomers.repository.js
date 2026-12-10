@@ -14,10 +14,11 @@ import pool from '../../config/db.js';
 const TABLE_CANDIDATES = ['customers', 'clients', 'clientes', 'customer', 'client', 'cliente'];
 const COLUMN_CANDIDATES = {
   id: ['customer_id', 'client_id', 'cliente_id', 'customer_code', 'client_code', 'code', 'codigo', 'id'],
-  name: ['name', 'full_name', 'customer_name', 'client_name', 'corporate_name', 'razao_social', 'company_name', 'nome'],
+  name: ['name', 'full_name', 'customer_name', 'client_name', 'legal_name', 'corporate_name', 'razao_social', 'company_name', 'nome'],
   tradeName: ['trade_name', 'fantasy_name', 'nome_fantasia', 'fantasia'],
   doc: ['cpf_cnpj', 'cnpj_cpf', 'document', 'document_number', 'doc', 'tax_id', 'cnpj', 'cpf'],
-  phone: ['phone', 'cellphone', 'mobile', 'whatsapp', 'telefone', 'celular', 'fone'],
+  phone: ['mobile_number', 'cellphone', 'mobile', 'whatsapp', 'celular'],
+  landline: ['phone_number', 'phone', 'telefone', 'fone'],
   city: ['city', 'cidade', 'municipio'],
   active: ['is_active', 'active', 'ativo'],
 };
@@ -41,7 +42,7 @@ async function resolveTable() {
     const available = new Map(own.map((r) => [r.column_name.toLowerCase(), r.column_name]));
     const pick = (key) => COLUMN_CANDIDATES[key].map((c) => available.get(c)).find(Boolean) || null;
     const cols = Object.fromEntries(Object.keys(COLUMN_CANDIDATES).map((k) => [k, pick(k)]));
-    if (!cols.name) continue;
+    if (!cols.name && !cols.tradeName) continue;
     return { table: `public.${quote(own[0].table_name)}`, cols };
   }
   return null;
@@ -66,22 +67,25 @@ export async function searchCustomers({ q, limit = 20 } = {}) {
   const lim = Math.min(Math.max(Number(limit) || 20, 1), 50);
   const { table, cols } = meta;
   const col = (key) => (cols[key] ? `t.${quote(cols[key])}` : 'NULL');
+  const nameExpr = cols.name && cols.tradeName
+    ? `COALESCE(NULLIF(TRIM(${col('name')}::text), ''), ${col('tradeName')}::text)`
+    : `${col(cols.name ? 'name' : 'tradeName')}::text`;
   const docExpr = cols.doc ? `regexp_replace(COALESCE(t.${quote(cols.doc)}::text, ''), '\\D', '', 'g')` : `''`;
 
   const params = [`%${term}%`];
-  const where = [`${col('name')}::text ILIKE $1`];
-  if (cols.tradeName) where.push(`${col('tradeName')}::text ILIKE $1`);
+  const where = [`${nameExpr} ILIKE $1`];
+  if (cols.tradeName && cols.name) where.push(`${col('tradeName')}::text ILIKE $1`);
   if (cols.doc && digits.length >= 3) { params.push(`${digits}%`); where.push(`${docExpr} LIKE $${params.length}`); }
   if (cols.id && /^\d+$/.test(term)) { params.push(term); where.push(`${col('id')}::text = $${params.length}`); }
   const active = cols.active ? `AND COALESCE(${col('active')}::text, 'true') NOT IN ('false', 'f', '0', 'N', 'n')` : '';
   params.push(lim);
 
   const { rows } = await pool.query(
-    `SELECT ${col('id')} AS id, ${col('name')} AS name, ${col('tradeName')} AS trade_name,
-            ${docExpr} AS doc, ${col('phone')} AS phone, ${col('city')} AS city
+    `SELECT ${col('id')} AS id, ${nameExpr} AS name, ${col('tradeName')} AS trade_name,
+            ${docExpr} AS doc, COALESCE(NULLIF(TRIM(${col('phone')}::text), ''), ${col('landline')}::text) AS phone, ${col('city')} AS city
        FROM ${table} t
       WHERE (${where.join(' OR ')}) ${active}
-      ORDER BY ${col('name')} ASC
+      ORDER BY ${nameExpr} ASC
       LIMIT $${params.length}`,
     params,
   );
