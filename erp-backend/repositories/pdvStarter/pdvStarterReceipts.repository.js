@@ -37,6 +37,9 @@ function ensureTable() {
         confirmed_ua   TEXT
       );
       CREATE INDEX IF NOT EXISTS "pdvSavedReceipts_parked_idx" ON ${TB_SAVED_RECEIPTS} (parked_id);
+      ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS confirmed_name TEXT;
+      ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS confirmed_doc VARCHAR(20);
+      ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS signature TEXT;
     `).catch((error) => { ready = null; throw error; });
   }
   return ready;
@@ -106,7 +109,7 @@ export async function receiptStatus(tokens) {
   const list = [...new Set((tokens || []).map((t) => String(t).trim()).filter(Boolean))].slice(0, 200);
   if (!list.length) return [];
   const { rows } = await pool.query(
-    `SELECT token, parked_id, created_at, viewed_at, confirmed_at FROM ${TB_SAVED_RECEIPTS} WHERE token = ANY($1::text[])`,
+    `SELECT token, parked_id, created_at, viewed_at, confirmed_at, confirmed_name, confirmed_doc FROM ${TB_SAVED_RECEIPTS} WHERE token = ANY($1::text[])`,
     [list],
   );
   return rows;
@@ -123,14 +126,43 @@ export async function findReceipt(token) {
   return row || null;
 }
 
-/** Cliente confirmou no link. A primeira confirmação vale; as seguintes não mudam nada. */
-export async function confirmReceipt(token, { ip, userAgent }) {
+/** CPF (11) ou CNPJ (14) com dígitos verificadores válidos. */
+export function validDoc(value) {
+  const d = String(value || '').replace(/\D/g, '');
+  if (d.length === 11) {
+    if (/^(\d)\1{10}$/.test(d)) return false;
+    const dv = (n) => { let s = 0; for (let i = 0; i < n; i += 1) s += Number(d[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+    return dv(9) === Number(d[9]) && dv(10) === Number(d[10]);
+  }
+  if (d.length === 14) {
+    if (/^(\d)\1{13}$/.test(d)) return false;
+    const dv = (n) => { const w = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]; const s = w.reduce((acc, x, i) => acc + Number(d[i]) * x, 0); const r = s % 11; return r < 2 ? 0 : 11 - r; };
+    return dv(12) === Number(d[12]) && dv(13) === Number(d[13]);
+  }
+  return false;
+}
+
+/** Confere nome, CPF/CNPJ e assinatura enviados pela página. Devolve a mensagem de erro ou null. */
+export function checkConfirmation({ name, doc, signature }) {
+  if (String(name || '').trim().split(/\s+/).filter(Boolean).length < 2) return 'Informe seu nome completo.';
+  if (!validDoc(doc)) return 'CPF ou CNPJ inválido.';
+  const sig = String(signature || '');
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig)) return 'Assine no quadro antes de confirmar.';
+  if (sig.length < 1500) return 'Assine no quadro antes de confirmar.';
+  if (sig.length > 400000) return 'Assinatura muito grande. Limpe o quadro e assine de novo.';
+  return null;
+}
+
+/** Cliente confirmou no link com nome, CPF/CNPJ e assinatura. A primeira confirmação vale. */
+export async function confirmReceipt(token, { ip, userAgent, name, doc, signature }) {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
   await ensureTable();
   await pool.query(
-    `UPDATE ${TB_SAVED_RECEIPTS} SET confirmed_at = NOW(), confirmed_ip = $2, confirmed_ua = $3
+    `UPDATE ${TB_SAVED_RECEIPTS}
+        SET confirmed_at = NOW(), confirmed_ip = $2, confirmed_ua = $3,
+            confirmed_name = $4, confirmed_doc = $5, signature = $6
       WHERE token = $1 AND confirmed_at IS NULL`,
-    [token, text(ip, 80), text(userAgent, 300)],
+    [token, text(ip, 80), text(userAgent, 300), text(String(name || '').toUpperCase(), 200), String(doc || '').replace(/\D/g, '').slice(0, 20), String(signature || '')],
   );
   const { rows } = await pool.query(`SELECT * FROM ${TB_SAVED_RECEIPTS} WHERE token = $1`, [token]);
   return rows[0] || null;

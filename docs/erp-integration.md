@@ -70,12 +70,15 @@ Venda salva = produtos retirados na conta; a NFC-e sai só no fechamento do mês
 envia uma cópia do comprovante ao ERP da loja (`POST /vendas-salvas/comprovantes`, com token) e
 recebe um link `GET /api/pdv/r/<código>` (público, código aleatório de 32 caracteres; só quem tem o
 link abre). O operador envia pelo WhatsApp (celular do cadastro do cliente) ou copia o link. O
-cliente vê os produtos agrupados por data de retirada e toca em **Confirmo** (`POST /r/<código>/confirmar`);
-o ERP grava data/hora, IP e navegador. A tela **Salvas** consulta
+cliente vê os produtos agrupados por data de retirada, preenche **nome completo**, **CPF/CNPJ** (dígitos
+verificados) e **assina no quadro**, e toca em **Confirmo** (`POST /r/<código>/confirmar`, formulário
+`application/x-www-form-urlencoded`: o ERP precisa de `express.urlencoded`, com limite de ~1 MB para a
+assinatura). O ERP grava nome, CPF/CNPJ, assinatura (PNG), data/hora, IP e navegador. A tela **Salvas** consulta
 `GET /vendas-salvas/comprovantes/status?tokens=` e mostra *Aguardando* ou *Confirmado em…*.
 Cada vez que a venda é salva de novo gera um link novo. Tabela: `public."pdvSavedReceipts"`
 (criada sozinha). O link usa `PDV_PUBLIC_URL` se definida; senão, o endereço pelo qual o caixa
-chamou o ERP.
+chamou o ERP mais `APP_BASE_PATH` (ex.: `erp.consart.com.br/sodiminas`; sem o prefixo o gateway
+manda o link para o ERP padrão).
 
 ## Tabelas (criadas automaticamente pelos repositórios `*Schema`)
 
