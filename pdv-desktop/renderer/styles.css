@@ -180,3 +180,20 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 .nfbar span{flex:1}.nfbar .sw{flex:none;font-weight:700;color:#b45309;text-decoration:underline;cursor:pointer}
 .nftag{margin-left:14px;font-size:11px;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:999px;padding:2px 8px}
 .btn.pri.nfc{background:#d97706;border-color:#d97706;box-shadow:0 4px 12px rgba(217,119,6,.3)}
+
+/* Salvar venda: busca de clientes do ERP e datas das inclusões */
+.csr{position:relative}
+.md .csr .results{position:static;margin-top:4px;max-height:240px;box-shadow:0 8px 20px rgba(2,6,23,.10)}
+.cpk{display:flex;align-items:center;gap:10px;margin-top:8px;padding:9px 12px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px}
+.cpk b{display:block;font-size:13px}.cpk span{font-size:11.5px;color:var(--mut)}.cpk .cls{margin-left:auto;cursor:pointer}
+#chint{margin-top:4px;min-height:14px}
+.addt{font-style:normal;font-size:11px;color:#64748b;display:inline-flex;align-items:center;gap:3px}
+.addt.new{color:var(--gd);font-weight:600}
+.pkm{font-size:11.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:999px;padding:2px 10px;display:inline-flex;align-items:center;gap:5px;margin-left:8px}
+.lnk{font-size:11.5px;color:var(--gd);font-weight:600;cursor:pointer}.lnk:hover{text-decoration:underline}
+.tbl tr.pkx td{background:#f8fafc;padding:10px 16px}
+.pkb{margin:4px 0 10px}.pkh{display:flex;align-items:center;gap:8px;font-size:12.5px;margin-bottom:4px}
+.pki{display:grid;grid-template-columns:90px 1fr 120px 110px;gap:10px;font-size:12.5px;padding:4px 0 4px 22px;border-bottom:1px dashed #e2e8f0}
+.pki b{text-align:right}
+.lk{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 9px}
+.lk.ok{background:#dcfce7;color:#166534}.lk.wait{background:#fffbeb;color:#92400e;border:1px solid #fde68a}

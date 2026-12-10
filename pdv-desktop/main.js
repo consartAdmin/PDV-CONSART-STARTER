@@ -4,7 +4,7 @@
 // ║ imprime o cupom.                                                     ║
 // ╚══════════════════════════════════════════════════════════════════════╝
 
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -178,6 +178,15 @@ ipcMain.handle('print:html', async (_e, { html, printer }) => {
     setTimeout(() => win.destroy(), 1000);
   }
 });
+
+/* Link do comprovante: abre o WhatsApp (só endereços do WhatsApp) e copia o link */
+ipcMain.handle('share:whatsapp', async (_e, { url }) => {
+  const u = new URL(String(url || ''));
+  if (u.protocol !== 'https:' || !['wa.me', 'api.whatsapp.com'].includes(u.hostname)) return { ok: false };
+  await shell.openExternal(u.href);
+  return { ok: true };
+});
+ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text || '')); return { ok: true }; });
 
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), dataDir: DATA_DIR() }));
 ipcMain.handle('app:quit', () => app.quit());

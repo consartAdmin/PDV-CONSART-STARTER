@@ -1,0 +1,137 @@
+// ╔════════════════════════════════════════════════════════════════════╗
+// ║ pdvStarterReceipts.repository.js — Comprovante de venda salva por   ║
+// ║ link: o cliente abre, confere os produtos retirados e confirma      ║
+// ╚════════════════════════════════════════════════════════════════════╝
+
+import crypto from 'node:crypto';
+import pool from '../../config/db.js';
+import { TB_SAVED_RECEIPTS } from './pdvStarter.constants.js';
+
+/*
+ * Venda salva = produtos retirados "na conta", NFC-e só no fechamento do mês.
+ * Cada vez que o caixa salva a venda, ele envia uma cópia do comprovante e recebe
+ * um link com código aleatório (só quem tem o link abre). O cliente confirma pelo
+ * link e o caixa consulta a confirmação. Nada aqui é documento fiscal.
+ */
+let ready;
+function ensureTable() {
+  if (!ready) {
+    ready = pool.query(`
+      CREATE TABLE IF NOT EXISTS ${TB_SAVED_RECEIPTS} (
+        token          VARCHAR(64) PRIMARY KEY,
+        parked_id      VARCHAR(64) NOT NULL,
+        terminal       VARCHAR(40),
+        operator_id    INTEGER,
+        operator_name  VARCHAR(120),
+        label          TEXT,
+        customer_id    TEXT,
+        customer_name  TEXT,
+        customer_doc   VARCHAR(20),
+        customer_phone TEXT,
+        total          NUMERIC(14,2),
+        payload        JSONB NOT NULL,
+        created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        viewed_at      TIMESTAMPTZ,
+        confirmed_at   TIMESTAMPTZ,
+        confirmed_ip   TEXT,
+        confirmed_ua   TEXT
+      );
+      CREATE INDEX IF NOT EXISTS "pdvSavedReceipts_parked_idx" ON ${TB_SAVED_RECEIPTS} (parked_id);
+    `).catch((error) => { ready = null; throw error; });
+  }
+  return ready;
+}
+
+const text = (v, max) => (v == null ? null : String(v).trim().slice(0, max) || null);
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+function badRequest(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.code = 'INVALID_RECEIPT';
+  return error;
+}
+
+/** Normaliza a venda salva enviada pelo caixa (só o que o comprovante mostra). */
+function sanitize(p) {
+  const cart = Array.isArray(p?.cart) ? p.cart.slice(0, 500) : [];
+  if (!p?.id || !cart.length) throw badRequest('Venda salva sem itens.');
+  const items = cart.map((it) => ({
+    product_code: text(it.product_code, 40),
+    description: text(it.description, 200),
+    grade_name: text(it.grade_name, 80),
+    unit: text(it.unit, 10) || 'UN',
+    quantity: num(it.quantity),
+    unit_price: num(it.unit_price),
+    discount: num(it.discount),
+    added_at: text(it.added_at, 40),
+  }));
+  const subtotal = items.reduce((s, it) => s + it.quantity * it.unit_price, 0);
+  const discount = items.reduce((s, it) => s + it.discount, 0) + num(p.saleDiscount);
+  const c = p.customer || {};
+  return {
+    parked_id: text(p.id, 64),
+    label: text(p.label, 200),
+    notes: text(p.notes, 500),
+    created_at: text(p.created_at, 40),
+    saved_at: text(p.saved_at, 40),
+    saves: (Array.isArray(p.saves) ? p.saves : []).slice(-200).map((s) => ({ at: text(s.at, 40), operator_name: text(s.operator_name, 120) })),
+    customer: { id: text(c.id, 60), name: text(c.name, 200), doc: text(String(c.doc || '').replace(/\D/g, ''), 20), phone: text(c.phone, 40) },
+    items,
+    subtotal: Math.round(subtotal * 100) / 100,
+    discount: Math.round(discount * 100) / 100,
+    total: Math.round((subtotal - discount) * 100) / 100,
+  };
+}
+
+/** Grava o comprovante desta versão da venda salva e devolve o código do link. */
+export async function createSavedReceipt(parked, { user, terminal, storeName }) {
+  await ensureTable();
+  const data = sanitize(parked);
+  const token = crypto.randomBytes(24).toString('base64url');
+  await pool.query(
+    `INSERT INTO ${TB_SAVED_RECEIPTS}
+       (token, parked_id, terminal, operator_id, operator_name, label, customer_id, customer_name, customer_doc, customer_phone, total, payload)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [token, data.parked_id, text(terminal, 40), user?.id ?? null, text(user?.full_name || user?.name, 120), data.label,
+      data.customer.id, data.customer.name, data.customer.doc, data.customer.phone, data.total,
+      JSON.stringify({ ...data, store_name: text(storeName, 200), terminal: text(terminal, 40) })],
+  );
+  return { token, created_at: new Date().toISOString() };
+}
+
+/** Situação dos links (o caixa consulta para mostrar "Confirmado pelo cliente"). */
+export async function receiptStatus(tokens) {
+  await ensureTable();
+  const list = [...new Set((tokens || []).map((t) => String(t).trim()).filter(Boolean))].slice(0, 200);
+  if (!list.length) return [];
+  const { rows } = await pool.query(
+    `SELECT token, parked_id, created_at, viewed_at, confirmed_at FROM ${TB_SAVED_RECEIPTS} WHERE token = ANY($1::text[])`,
+    [list],
+  );
+  return rows;
+}
+
+export async function findReceipt(token) {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
+  await ensureTable();
+  const { rows } = await pool.query(`SELECT * FROM ${TB_SAVED_RECEIPTS} WHERE token = $1`, [token]);
+  const row = rows[0];
+  if (row && !row.viewed_at) {
+    await pool.query(`UPDATE ${TB_SAVED_RECEIPTS} SET viewed_at = NOW() WHERE token = $1 AND viewed_at IS NULL`, [token]).catch(() => {});
+  }
+  return row || null;
+}
+
+/** Cliente confirmou no link. A primeira confirmação vale; as seguintes não mudam nada. */
+export async function confirmReceipt(token, { ip, userAgent }) {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
+  await ensureTable();
+  await pool.query(
+    `UPDATE ${TB_SAVED_RECEIPTS} SET confirmed_at = NOW(), confirmed_ip = $2, confirmed_ua = $3
+      WHERE token = $1 AND confirmed_at IS NULL`,
+    [token, text(ip, 80), text(userAgent, 300)],
+  );
+  const { rows } = await pool.query(`SELECT * FROM ${TB_SAVED_RECEIPTS} WHERE token = $1`, [token]);
+  return rows[0] || null;
+}

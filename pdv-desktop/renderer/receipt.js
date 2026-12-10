@@ -162,3 +162,70 @@ function buildClosingHtml(summary, counted, config) {
     <div class="c">Assinatura: ______________________</div>
   </body></html>`;
 }
+
+/**
+ * Comprovante de venda salva (80 mm), impresso toda vez que a venda é salva.
+ * Mostra quando a venda foi criada, cada inclusão com data/hora e marca o que entrou agora.
+ */
+function buildParkedReceiptHtml(p, config) {
+  const at = (d) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+  const lineTotal = (it) => Number(it.quantity) * Number(it.unit_price) - Number(it.discount || 0);
+  const saves = Array.isArray(p.saves) && p.saves.length ? p.saves : [{ at: p.saved_at }];
+  const groups = new Map();
+  for (const it of p.cart) {
+    const when = it.added_at || p.created_at || p.saved_at;
+    const key = String(when || '').slice(0, 16);
+    if (!groups.has(key)) groups.set(key, { when, items: [] });
+    groups.get(key).items.push(it);
+  }
+  const lastSave = saves.length > 1 ? saves[saves.length - 2].at : null;
+  let n = 0;
+  const blocks = [...groups.values()].sort((a, b) => String(a.when).localeCompare(String(b.when))).map((g) => {
+    const isNew = Boolean(lastSave) && String(g.when) > String(lastSave);
+    const sub = g.items.reduce((s, it) => s + lineTotal(it), 0);
+    return `<tr><td colspan="3" class="b" style="padding-top:4px">${isNew ? '&gt;&gt; ' : ''}Incluído em ${at(g.when)}${isNew ? ' (NOVO)' : ''}</td></tr>
+      ${g.items.map((it) => { n += 1; return `
+      <tr><td colspan="3">${String(n).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
+      <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
+          <td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
+          <td class="r">${receiptMoney(lineTotal(it))}</td></tr>`; }).join('')}
+      <tr><td colspan="2" class="sm">Subtotal desta inclusão</td><td class="r sm">${receiptMoney(sub)}</td></tr>`;
+  }).join('');
+  const subtotal = p.cart.reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
+  const itemDisc = p.cart.reduce((s, it) => s + Number(it.discount || 0), 0);
+  const disc = itemDisc + Number(p.saleDiscount || 0);
+  const qtd = p.cart.reduce((s, it) => s + Number(it.quantity), 0);
+  const c = p.customer || {};
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${RECEIPT_CSS}
+    .box { border: 1.5px solid #000; padding: 4px 0; margin: 6px 0; text-align: center }
+    .box b { display: block; font-size: 13px; letter-spacing: .5px } .sm { font-size: 9.5px }</style></head><body>
+    <h1>${receiptEsc(config.storeName || '')}</h1>
+    <div class="c sm">${receiptEsc(config.storeDoc || '')}</div>
+    <div class="box"><b>COMPROVANTE DE VENDA SALVA</b><span class="sm">NÃO É DOCUMENTO FISCAL · PAGAMENTO PENDENTE</span></div>
+    <table>
+      <tr><td>Venda salva</td><td class="r b">${receiptEsc(String(p.id || '').slice(0, 8).toUpperCase())}</td></tr>
+      <tr><td>Identificação</td><td class="r b">${receiptEsc(p.label || '')}</td></tr>
+      ${c.name ? `<tr><td>Cliente</td><td class="r">${receiptEsc(c.name)}${c.id ? ` (cód. ${receiptEsc(c.id)})` : ''}</td></tr>` : ''}
+      ${c.doc ? `<tr><td>CPF/CNPJ</td><td class="r">${receiptEsc(formatDoc(c.doc))}</td></tr>` : ''}
+      ${c.phone ? `<tr><td>Telefone</td><td class="r">${receiptEsc(c.phone)}</td></tr>` : ''}
+      <tr><td>Criada em</td><td class="r">${at(p.created_at || p.saved_at)}</td></tr>
+      <tr><td>Salva em</td><td class="r b">${at(p.saved_at)}</td></tr>
+      ${saves.length > 1 ? `<tr><td>Atualização</td><td class="r">${saves.length}ª vez salva</td></tr>` : ''}
+      <tr><td>Caixa</td><td class="r">${receiptEsc(p.terminal || config.terminal || '')}</td></tr>
+      ${(() => { const l = (p.links || []).filter((x) => x.confirmed_at).pop(); return l ? `<tr><td>Cliente confirmou</td><td class="r">${at(l.confirmed_at)}</td></tr>` : ''; })()}
+      <tr><td>Operador</td><td class="r">${receiptEsc(saves[saves.length - 1]?.operator_name || p.operator_name || '')}</td></tr>
+    </table>
+    ${p.notes ? `<hr><div>Obs.: ${receiptEsc(p.notes)}</div>` : ''}
+    <hr><table>${blocks}</table><hr>
+    <table>
+      <tr><td>Qtde. de itens</td><td class="r">${p.cart.length} (${Number(qtd).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} un.)</td></tr>
+      <tr><td>Subtotal</td><td class="r">${receiptMoney(subtotal)}</td></tr>
+      ${disc ? `<tr><td>Descontos</td><td class="r">-${receiptMoney(disc)}</td></tr>` : ''}
+      <tr><td class="big">TOTAL R$</td><td class="r big">${receiptMoney(subtotal - disc)}</td></tr>
+    </table>
+    <div class="box"><b>NÃO É DOCUMENTO FISCAL</b><span class="sm">A NFC-e é emitida quando a venda for concluída e paga</span></div>
+    <div class="c" style="margin-top:14px">______________________________</div>
+    <div class="c sm">Assinatura do cliente</div>
+    <div class="c sm" style="margin-top:4px">Consart Starter · Consart ERP</div>
+  </body></html>`;
+}

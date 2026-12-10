@@ -4,6 +4,8 @@
 
 export { ensureSchema } from './pdvStarterSchema.repository.js';
 export { listCatalog } from './pdvStarterCatalog.repository.js';
+export { searchCustomers } from './pdvStarterCustomers.repository.js';
+export { createSavedReceipt, receiptStatus } from './pdvStarterReceipts.repository.js';
 export {
   getOpenSession,
   getSession,

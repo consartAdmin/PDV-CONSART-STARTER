@@ -11,6 +11,9 @@ import {
   login,
   getConfig,
   getCatalog,
+  getCustomers,
+  postSavedReceipt,
+  getSavedReceiptStatus,
   getCurrentSession,
   openCash,
   createCashMovement,
@@ -21,6 +24,7 @@ import {
   getSaleNfce,
   postSaleNfce,
 } from '../controllers/pdvStarterController.js';
+import { getSavedReceiptPage, postSavedReceiptConfirm } from '../controllers/pdvSavedReceiptPage.js';
 
 const router = Router();
 
@@ -30,6 +34,11 @@ router.post('/auth/login', login);
 // GET /api/pdv/health
 router.get('/health', (req, res) => res.json({ success: true, service: 'pdv-starter' }));
 
+// Comprovante de venda salva — público, aberto pelo cliente com o código do link
+// GET /api/pdv/r/:token   ·   POST /api/pdv/r/:token/confirmar
+router.get('/r/:token', getSavedReceiptPage);
+router.post('/r/:token/confirmar', postSavedReceiptConfirm);
+
 router.use(requirePdvAuth);
 
 // GET /api/pdv/config
@@ -37,6 +46,15 @@ router.get('/config', getConfig);
 
 // GET /api/pdv/catalogo?limit=2000&offset=0
 router.get('/catalogo', getCatalog);
+
+// GET /api/pdv/clientes?q=maria  — busca de clientes (Salvar venda)
+router.get('/clientes', getCustomers);
+
+// POST /api/pdv/vendas-salvas/comprovantes  { parked, store_name } → { token, url }
+router.post('/vendas-salvas/comprovantes', postSavedReceipt);
+
+// GET /api/pdv/vendas-salvas/comprovantes/status?tokens=a,b
+router.get('/vendas-salvas/comprovantes/status', getSavedReceiptStatus);
 
 // GET /api/pdv/caixa/atual?terminal=CAIXA-01
 router.get('/caixa/atual', getCurrentSession);
