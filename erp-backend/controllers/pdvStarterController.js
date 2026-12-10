@@ -11,6 +11,7 @@ import {
   searchCustomers,
   createSavedReceipt,
   receiptStatus,
+  upsertSavedSale,
   getOpenSession,
   getLastClosed,
   openSession,
@@ -149,6 +150,17 @@ export async function getSavedReceiptStatus(req, res) {
   try {
     const tokens = String(req.query.tokens || '').split(',');
     return res.json({ success: true, data: await receiptStatus(tokens) });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// PUT /api/pdv/vendas-salvas/:id  { parked, status: ABERTA|CONCLUIDA|EXCLUIDA, sale_uuid }
+// O caixa envia a versão atual de cada venda salva (tela "Controle do PDV" do ERP)
+export async function putSavedSale(req, res) {
+  try {
+    const data = await upsertSavedSale(req.params.id, req.body ?? {}, req.pdvUser);
+    return res.json({ success: true, data });
   } catch (error) {
     return sendError(res, error);
   }

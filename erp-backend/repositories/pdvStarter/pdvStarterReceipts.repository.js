@@ -14,7 +14,7 @@ import { TB_SAVED_RECEIPTS } from './pdvStarter.constants.js';
  * link e o caixa consulta a confirmação. Nada aqui é documento fiscal.
  */
 let ready;
-function ensureTable() {
+export function ensureTable() {
   if (!ready) {
     ready = pool.query(`
       CREATE TABLE IF NOT EXISTS ${TB_SAVED_RECEIPTS} (

@@ -31,6 +31,7 @@ const state = {
   history: [],
   favorites: {},
   parked: [],
+  parkedOutbox: [],
   parkedMeta: null, // venda salva que está aberta na tela (id, criada em, inclusões…)
   parkedOpen: null,
   cart: [],
@@ -307,6 +308,7 @@ async function persistQueue() {
 
 async function syncQueue() {
   if (!state.token) return;
+  flushParkedSync();
   // Já sincronizando: espera terminar e roda de novo (a venda recém-feita pode ter entrado depois)
   if (state.syncing) { await state.syncing; return syncQueue(); }
   let done;
@@ -346,6 +348,7 @@ async function boot() {
   state.history = (await window.pdv.read('history', [])) || [];
   state.favorites = (await window.pdv.read('favorites', {})) || {};
   state.parked = (await window.pdv.read('parked', [])) || [];
+  state.parkedOutbox = (await window.pdv.read('parked-outbox', [])) || [];
   if (!state.config.apiUrl) return showSetup(true);
   renderLogin();
   if (state.config.activationKey) recheckActivation();
@@ -784,7 +787,46 @@ async function parkCurrentSale(label, notes, customer) {
   state.parked.unshift(record);
   await persistParked();
   clearSale();
+  queueParkedSync(record.id, 'ABERTA', record);
   return record;
+}
+
+/* ── Vendas salvas no ERP (tela "Controle do PDV") ─────────────────── */
+// Cada vez que a venda é salva, concluída ou excluída, a versão atual vai para o ERP.
+// Sem internet fica numa fila no PC (parked-outbox) e segue na próxima sincronização.
+function queueParkedSync(id, status, parked = null, saleUuid = null) {
+  state.parkedOutbox = [...(state.parkedOutbox || []).filter((o) => o.id !== id), { id, status, parked, sale_uuid: saleUuid, at: new Date().toISOString() }];
+  window.pdv.write('parked-outbox', state.parkedOutbox);
+  flushParkedSync();
+}
+
+async function flushParkedSync() {
+  if (!state.token || state.flushingParked) return;
+  state.flushingParked = true;
+  try {
+    while ((state.parkedOutbox || []).length) {
+      const op = state.parkedOutbox[0];
+      const res = await api('PUT', `/api/pdv/vendas-salvas/${encodeURIComponent(op.id)}`, { parked: op.parked, status: op.status, sale_uuid: op.sale_uuid }, 15000);
+      // Sem conexão, ERP fora ou ERP antigo (404): tenta de novo na próxima sincronização
+      if (res.offline || res.status === 401 || res.status === 404 || res.status >= 500) break;
+      state.parkedOutbox.shift();
+      await window.pdv.write('parked-outbox', state.parkedOutbox);
+      const local = op.status === 'ABERTA' && state.parked.find((x) => x.id === op.id);
+      if (local && local.saved_at === op.parked?.saved_at) { local.erp_synced = local.saved_at; await persistParked(); }
+    }
+    // Vendas salvas antes desta versão (nunca enviadas): manda uma vez
+    if (!(state.parkedOutbox || []).length) {
+      const missing = state.parked.filter((p) => p.erp_synced !== p.saved_at);
+      for (const p of missing) {
+        const res = await api('PUT', `/api/pdv/vendas-salvas/${encodeURIComponent(p.id)}`, { parked: p, status: 'ABERTA' }, 15000);
+        if (!res.ok) break;
+        p.erp_synced = p.saved_at;
+      }
+      if (missing.some((p) => p.erp_synced === p.saved_at)) await persistParked();
+    }
+  } finally {
+    state.flushingParked = false;
+  }
 }
 
 /* Comprovante de venda salva: sai sempre que a venda é salva (e pelo botão Reimprimir em Salvas) */
@@ -930,6 +972,7 @@ function confirmDropParked(id) {
   $('#dp').addEventListener('click', async () => {
     state.parked = state.parked.filter((x) => x.id !== id);
     await persistParked();
+    queueParkedSync(id, 'EXCLUIDA');
     closeModal();
     render();
     toast('Venda salva excluída.');
@@ -1279,7 +1322,11 @@ function confirmCancel() {
   openModal(`${modalHead('Cancelar venda?', `${state.cart.length} item(ns) · ${money(cartTotals().total)}`)}
     <div class="fm"><span>Os itens serão removidos e nada será enviado ao ERP.</span></div>
     <div class="mf"><div class="btn" data-close>Voltar <kbd>Esc</kbd></div><div class="sp"></div><div class="btn pri big" id="cc" style="background:#dc2626;border-color:#dc2626">Cancelar venda</div></div>`, { width: 460 });
-  $('#cc').addEventListener('click', () => { clearSale(); closeModal(); render(); });
+  $('#cc').addEventListener('click', () => {
+    // Venda salva reaberta e cancelada: some do caixa, então sai das contas abertas do ERP
+    if (state.parkedMeta) queueParkedSync(state.parkedMeta.id, 'EXCLUIDA');
+    clearSale(); closeModal(); render();
+  });
   return null;
 }
 
@@ -1481,6 +1528,7 @@ async function concludeSale() {
     window.pdv.write('favorites', state.favorites);
 
     const shouldPrint = state.pay.print;
+    if (state.parkedMeta) queueParkedSync(state.parkedMeta.id, 'CONCLUIDA', null, pdvUuid);
     clearSale();
     closeModal();
     render();

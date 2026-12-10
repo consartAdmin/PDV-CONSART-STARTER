@@ -14,6 +14,7 @@ import {
   getCustomers,
   postSavedReceipt,
   getSavedReceiptStatus,
+  putSavedSale,
   getCurrentSession,
   openCash,
   createCashMovement,
@@ -55,6 +56,9 @@ router.post('/vendas-salvas/comprovantes', postSavedReceipt);
 
 // GET /api/pdv/vendas-salvas/comprovantes/status?tokens=a,b
 router.get('/vendas-salvas/comprovantes/status', getSavedReceiptStatus);
+
+// PUT /api/pdv/vendas-salvas/:id  { parked, status, sale_uuid } — sincroniza a venda salva com o ERP
+router.put('/vendas-salvas/:id', putSavedSale);
 
 // GET /api/pdv/caixa/atual?terminal=CAIXA-01
 router.get('/caixa/atual', getCurrentSession);
