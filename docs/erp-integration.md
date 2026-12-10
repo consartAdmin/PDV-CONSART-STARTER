@@ -56,6 +56,11 @@ salva, os itens antigos mostram "Incluído dd/mm/aaaa hh:mm" e um produto bipado
 linha nova, para não perder a data da primeira inclusão. Em **Salvas**, "Ver itens e datas"
 agrupa os itens por inclusão.
 
+Toda vez que a venda é salva, o caixa imprime um **comprovante de venda salva** (80 mm, não fiscal):
+identificação, cliente, criada em, salva em, nº da atualização, itens agrupados por data/hora de
+inclusão (os novos marcados "(NOVO)"), total e linha para assinatura do cliente. Em **Salvas** o
+botão de impressora reimprime. A venda salva automaticamente ao abrir outra não imprime.
+
 ## Tabelas (criadas automaticamente pelos repositórios `*Schema`)
 
 - `public.pdv_logins` — usuários do PDV (tela `/pdv_logins` no ERP)

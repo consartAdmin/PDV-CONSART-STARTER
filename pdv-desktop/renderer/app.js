@@ -631,7 +631,7 @@ function viewParked() {
       <td>${p.cart.length} produto(s) · ${num(p.cart.reduce((s, it) => s + it.quantity, 0))} un.<div><span class="lnk" data-pkopen="${esc(p.id)}">${open ? 'Ocultar itens' : 'Ver itens e datas'}</span></div></td>
       <td>${esc(p.operator_name || '')}</td>
       <td class="r"><b>${money(parkedTotal(p))}</b></td>
-      <td class="r" style="white-space:nowrap"><span class="btn pri" data-resume="${esc(p.id)}">${icon('cart', 14, '#fff')} Abrir e concluir</span> <span class="btn" data-drop="${esc(p.id)}">${icon('trash', 14)} Excluir</span></td></tr>
+      <td class="r" style="white-space:nowrap"><span class="btn pri" data-resume="${esc(p.id)}">${icon('cart', 14, '#fff')} Abrir e concluir</span> <span class="btn" data-pkprint="${esc(p.id)}" title="Reimprimir comprovante">${icon('printer', 14)}</span> <span class="btn" data-drop="${esc(p.id)}">${icon('trash', 14)} Excluir</span></td></tr>
       ${open ? `<tr class="pkx"><td colspan="8">${parkedDetail(p)}</td></tr>` : ''}`;
     }).join('')
       || `<tr><td colspan="8"><div class="empty">${icon('save', 40, '#cbd5e1', 1.5)}<b>Nenhuma venda salva</b>Na tela de venda, use <kbd>F9</kbd> ou "Salvar venda para concluir depois".</div></td></tr>`}
@@ -674,10 +674,11 @@ function showParkSale() {
     okLabel: meta ? 'Salvar alterações' : 'Salvar venda',
     onOk: async ({ label, notes }) => {
       const text = String(label || '').trim().toUpperCase();
-      await parkCurrentSale(text, String(notes || '').trim(), picked);
+      const saved = await parkCurrentSale(text, String(notes || '').trim(), picked);
       closeModal();
       render();
-      toast(meta ? 'Venda salva atualizada. Os itens novos ficaram com a data de hoje.' : 'Venda salva. Abra em "Salvas" para concluir e emitir a NFC-e.', 'ok');
+      toast(meta ? 'Venda salva atualizada. Imprimindo o comprovante…' : 'Venda salva. Imprimindo o comprovante…', 'ok');
+      printParked(saved);
       return null;
     },
   });
@@ -761,7 +762,7 @@ async function parkCurrentSale(label, notes, customer) {
   const cust = customer
     ? { id: customer.id, name: customer.name, doc: customer.doc || '', phone: customer.phone || null, trade_name: customer.trade_name || null, city: customer.city || null }
     : { ...state.customer };
-  state.parked.unshift({
+  const record = {
     id: meta?.id || crypto.randomUUID(),
     created_at: meta?.created_at || now,
     saved_at: now,
@@ -773,9 +774,18 @@ async function parkCurrentSale(label, notes, customer) {
     customer: cust,
     saleDiscount: state.saleDiscount,
     cart: state.cart.map((it) => ({ ...it, added_at: it.added_at || now })),
-  });
+  };
+  state.parked.unshift(record);
   await persistParked();
   clearSale();
+  return record;
+}
+
+/* Comprovante de venda salva: sai sempre que a venda é salva (e pelo botão Reimprimir em Salvas) */
+async function printParked(p) {
+  if (!p) return;
+  const res = await window.pdv.printHtml({ html: buildParkedReceiptHtml(p, state.config), printer: state.config.printer || null });
+  if (!res?.ok && res?.reason && res.reason !== 'cancelled') toast(`Não foi possível imprimir o comprovante: ${res.reason}`, 'err');
 }
 
 async function resumeParked(id) {
@@ -929,6 +939,7 @@ function bindProducts() {
 function bindParked() {
   document.querySelectorAll('[data-resume]').forEach((el) => el.addEventListener('click', () => resumeParked(el.dataset.resume)));
   document.querySelectorAll('[data-drop]').forEach((el) => el.addEventListener('click', () => confirmDropParked(el.dataset.drop)));
+  document.querySelectorAll('[data-pkprint]').forEach((el) => el.addEventListener('click', () => printParked(state.parked.find((x) => x.id === el.dataset.pkprint))));
   document.querySelectorAll('[data-pkopen]').forEach((el) => el.addEventListener('click', () => {
     state.parkedOpen = state.parkedOpen === el.dataset.pkopen ? null : el.dataset.pkopen;
     render();
