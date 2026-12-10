@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/public/imagens/brasaoConsartInfinity.png">
+  <link rel="icon" href="/public/imagens/brasaoConsartInfinity.png">
+
+  <title>CONTROLE DO PDV | CONSART ERP</title>
+
+  <!-- Design System CONSART -->
+  <link rel="stylesheet" href="/public/includes/css/style.css" />
+  <link rel="stylesheet" href="/public/pdvControl/pdvControl.css" />
+</head>
+
+<body class="consart-theme p-page pw-page--full ph-page--xr">
+  <main class="consart-container consart-container--full consart-container--ultraslim">
+
+    <div class="header">
+      <div class="fields-inline fields-gap-3">
+        <div>
+          <h1>Controle do PDV</h1>
+        </div>
+      </div>
+
+      <div class="fields-inline fields-gap-3 pc-filters">
+        <div class="fields fields-h-6 fields-w-8 fields-font-3">
+          <label for="pc-from">Data inicial</label>
+          <input type="date" id="pc-from" />
+        </div>
+        <div class="fields fields-h-6 fields-w-8 fields-font-3">
+          <label for="pc-to">Data final</label>
+          <input type="date" id="pc-to" />
+        </div>
+        <div class="fields fields-h-6 fields-w-8 fields-font-3">
+          <label for="pc-terminal">Caixa</label>
+          <select id="pc-terminal">
+            <option value="">Todos os caixas</option>
+          </select>
+        </div>
+        <div class="btn-inline">
+          <button id="pc-apply" class="btn btn-search btn-sm" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></svg><span>Aplicar filtros</span>
+          </button>
+          <button id="pc-reset" class="btn btn-new btn-sm" type="button">♻️ Limpar</button>
+        </div>
+      </div>
+
+      <div class="pc-cards" id="pc-cards">
+        <div class="pc-card"><span>Caixas abertos agora</span><b id="pc-k-open">—</b><small id="pc-k-open-sub">&nbsp;</small></div>
+        <div class="pc-card"><span>Vendido no período</span><b id="pc-k-sold">—</b><small id="pc-k-sold-sub">&nbsp;</small></div>
+        <div class="pc-card pc-card--warn"><span>Diferença nos fechamentos</span><b id="pc-k-diff">—</b><small id="pc-k-diff-sub">&nbsp;</small></div>
+        <div class="pc-card pc-card--info"><span>Contas abertas (vendas salvas)</span><b id="pc-k-saved">—</b><small id="pc-k-saved-sub">&nbsp;</small></div>
+        <div class="pc-card pc-card--danger"><span>Cancelamentos · sem valor fiscal</span><b id="pc-k-occ">—</b><small id="pc-k-occ-sub">&nbsp;</small></div>
+      </div>
+    </div>
+
+    <section class="table-layout-integrated">
+      <div class="table-layout-integrated__filter">
+        <div class="fields-inline fields-gap-3 pc-tabbar">
+          <div class="btn-inline" role="tablist">
+            <button class="btn btn-new btn-sm is-active" role="tab" aria-selected="true" data-tab="caixas" type="button">🧾 Caixas</button>
+            <button class="btn btn-new btn-sm" role="tab" aria-selected="false" data-tab="salvas" type="button">📋 Vendas salvas</button>
+            <button class="btn btn-new btn-sm" role="tab" aria-selected="false" data-tab="ocorrencias" type="button">⚠️ Cancelamentos e sem valor fiscal</button>
+          </div>
+          <div class="pc-tab-tools" data-tools="salvas" hidden>
+            <div class="fields fields-h-6 fields-w-8 fields-font-3">
+              <label for="pc-saved-status">Situação</label>
+              <select id="pc-saved-status">
+                <option value="ABERTA">Abertas</option>
+                <option value="CONCLUIDA">Concluídas</option>
+                <option value="EXCLUIDA">Excluídas</option>
+                <option value="TODAS">Todas</option>
+              </select>
+            </div>
+            <div class="fields fields-h-6 fields-w-12 fields-font-3">
+              <label for="pc-saved-q">Cliente ou identificação</label>
+              <input type="text" id="pc-saved-q" placeholder="Nome, CPF/CNPJ, placa…" />
+            </div>
+          </div>
+          <div class="pc-tab-tools" data-tools="ocorrencias" hidden>
+            <div class="fields fields-h-6 fields-w-8 fields-font-3">
+              <label for="pc-occ-type">Tipo</label>
+              <select id="pc-occ-type">
+                <option value="TODOS">Todos</option>
+                <option value="CANCELADA">Cancelamentos</option>
+                <option value="SEM_VALOR_FISCAL">Sem valor fiscal</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Caixas -->
+      <div class="pc-panel is-active" data-panel="caixas">
+        <div class="table-scroll table-height-400 table-row-h-20">
+          <table class="table table-zebra table-zebra-hover table-sticky-head">
+            <thead>
+              <tr>
+                <th>Nº</th><th>Caixa</th><th>Operador</th><th>Aberto em</th><th>Fechado em</th>
+                <th class="r">Fundo</th><th class="r">Vendas</th><th class="r">Total vendido</th>
+                <th class="r">Sangrias</th><th class="r">Suprimentos</th><th class="r">Diferença</th><th>Situação</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="pc-tb-caixas"><tr><td colspan="13" class="pc-empty">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Vendas salvas -->
+      <div class="pc-panel" data-panel="salvas">
+        <div class="table-scroll table-height-400 table-row-h-20">
+          <table class="table table-zebra table-zebra-hover table-sticky-head">
+            <thead>
+              <tr>
+                <th>Identificação</th><th>Cliente</th><th>Caixa</th><th>Aberta em</th><th>Última atualização</th>
+                <th class="r">Itens</th><th class="r">Total</th><th>Situação</th><th>Confirmação do cliente</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="pc-tb-salvas"><tr><td colspan="10" class="pc-empty">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Cancelamentos e sem valor fiscal -->
+      <div class="pc-panel" data-panel="ocorrencias">
+        <div class="pc-split">
+          <div class="table-scroll table-height-400 table-row-h-20">
+            <table class="table table-zebra table-zebra-hover table-sticky-head">
+              <thead>
+                <tr>
+                  <th>Data</th><th>Tipo</th><th>Caixa</th><th>Operador</th><th>Venda</th><th>Cliente</th>
+                  <th class="r">Itens</th><th class="r">Total</th><th>Motivo</th>
+                </tr>
+              </thead>
+              <tbody id="pc-tb-ocorrencias"><tr><td colspan="9" class="pc-empty">Carregando…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pc-side">
+            <h3>Por operador</h3>
+            <table class="table table-zebra">
+              <thead><tr><th>Operador</th><th class="r">Cancel.</th><th class="r">Sem fiscal</th><th class="r">Valor</th></tr></thead>
+              <tbody id="pc-tb-operadores"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <footer class="table-footer">
+        <div class="table-footer__info">
+          <div class="summary-pill summary-pill--success summary-width-4 summary-left-space-3">
+            <span id="pc-info">0 registros</span>
+          </div>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <div id="pc-modal" class="pc-modal" hidden></div>
+
+  <!-- Core (ESM) -->
+  <script type="module" src="/public/includes/js/core.js"></script>
+  <script type="module" src="/public/pdvControl/js/pdvControl.js"></script>
+</body>
+
+</html>
