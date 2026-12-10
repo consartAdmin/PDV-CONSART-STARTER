@@ -59,9 +59,16 @@ doc.value=v.length<=11?v.replace(/(\\d{3})(\\d)/,'$1.$2').replace(/(\\d{3})(\\d)
 f.addEventListener('submit',function(e){if(n<8){e.preventDefault();alert('Assine no quadro antes de confirmar.');return}h.value=c.toDataURL('image/png')});
 window.addEventListener('load',fit);fit();})();`;
 
-function confirmForm(row, error, values = {}) {
+/* Endereço do POST montado a partir da URL original (com o prefixo da empresa, ex.: /sodiminas).
+   Um caminho relativo dobrava o código depois de um erro (…/r/<código>/<código>/confirmar). */
+function confirmAction(req) {
+  const path = String(req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '').replace(/\/confirmar$/, '');
+  return `${path}/confirmar`;
+}
+
+function confirmForm(row, error, values = {}, action = `${row.token}/confirmar`) {
   return `${error ? `<div class="err">${esc(error)}</div>` : ''}
-    <form method="post" action="${esc(row.token)}/confirmar" id="cf">
+    <form method="post" action="${esc(action)}" id="cf">
       <div class="b" style="font-weight:700">Para confirmar, preencha e assine</div>
       <label for="nm">Nome completo</label><input type="text" id="nm" name="name" required minlength="5" autocomplete="name" value="${esc(values.name || '')}">
       <label for="doc">CPF ou CNPJ</label><input type="text" id="doc" name="doc" required inputmode="numeric" autocomplete="off" value="${esc(values.doc || '')}" placeholder="000.000.000-00">
@@ -74,7 +81,7 @@ function confirmForm(row, error, values = {}) {
     <script>${PAD_JS}</script>`;
 }
 
-function renderReceipt(row, { justConfirmed = false, error = null, values } = {}) {
+function renderReceipt(row, { justConfirmed = false, error = null, values, action } = {}) {
   const p = row.payload || {};
   const groups = new Map();
   for (const it of p.items || []) {
@@ -89,7 +96,7 @@ function renderReceipt(row, { justConfirmed = false, error = null, values } = {}
   const confirmed = row.confirmed_at
     ? `<div class="ok">${justConfirmed ? '<b>Obrigado!</b><br>' : ''}Confirmado${row.confirmed_name ? ` por <b>${esc(row.confirmed_name)}</b>` : ''}${row.confirmed_doc ? ` (${esc(fmtDoc(row.confirmed_doc))})` : ''} em <b>${esc(at(row.confirmed_at))}</b>.
         ${row.signature ? `<img class="sig" alt="Assinatura" src="${esc(row.signature)}">` : ''}</div>`
-    : confirmForm(row, error, values);
+    : confirmForm(row, error, values, action);
   return page(`Comprovante · ${p.store_name || ''}`, `
     <div class="card"><h1>${esc(p.store_name || 'Comprovante')}</h1><div class="mut">Comprovante de produtos retirados</div>
       <span class="tag">NÃO É DOCUMENTO FISCAL · A NOTA SAI NO FECHAMENTO</span></div>
@@ -119,7 +126,7 @@ export async function getSavedReceiptPage(req, res) {
     if (!row) return notFound(res);
     res.set('Cache-Control', 'no-store');
     res.set('Referrer-Policy', 'no-referrer');
-    return res.type('html').send(renderReceipt(row));
+    return res.type('html').send(renderReceipt(row, { action: confirmAction(req) }));
   } catch (error) {
     console.error('[pdvSavedReceiptPage]', error);
     return res.status(500).type('html').send(page('Erro', '<div class="card"><h1>Não foi possível abrir o comprovante</h1><div class="mut">Tente de novo em instantes.</div></div>'));
@@ -138,7 +145,7 @@ export async function postSavedReceiptConfirm(req, res) {
       const error = checkConfirmation(values);
       if (error) {
         res.set('Cache-Control', 'no-store');
-        return res.status(422).type('html').send(renderReceipt(current, { error, values: { name: values.name, doc: values.doc } }));
+        return res.status(422).type('html').send(renderReceipt(current, { error, values: { name: values.name, doc: values.doc }, action: confirmAction(req) }));
       }
     }
     const row = await confirmReceipt(req.params.token, { ip, userAgent: req.get('user-agent'), ...values });
