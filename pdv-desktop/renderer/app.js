@@ -872,7 +872,7 @@ function showShareModal(p, link) {
     <div class="fm">
       <label>Link do comprovante</label><div class="in"><input id="slink" value="${esc(link.url)}" readonly></div>
       <label>WhatsApp do cliente</label><div class="in"><input id="sphone" value="${esc(phone)}" placeholder="(31) 99999-9999"></div>
-      <div class="hint">${link.confirmed_at ? `Confirmado pelo cliente em ${when(link.confirmed_at)}.` : 'Quando o cliente confirmar, aparece em Salvas como "Confirmado".'}</div>
+      <div class="hint">${link.confirmed_at ? `Confirmado pelo cliente em ${when(link.confirmed_at)}.` : 'O cliente preenche nome, CPF e assina pelo celular. Quando confirmar, aparece em Salvas como "Confirmado".'}</div>
       <div class="err" id="merr"></div></div>
     <div class="mf"><div class="btn" data-close>Fechar <kbd>Esc</kbd></div><div class="sp"></div>
       <div class="btn" id="scopy">${icon('receipt', 16)} Copiar link</div>
@@ -901,7 +901,7 @@ async function refreshLinkStatus() {
     for (const p of state.parked) {
       for (const l of p.links || []) {
         const r = byToken.get(l.token);
-        if (r?.confirmed_at && !l.confirmed_at) { l.confirmed_at = r.confirmed_at; changed = true; }
+        if (r?.confirmed_at && !l.confirmed_at) { l.confirmed_at = r.confirmed_at; l.confirmed_name = r.confirmed_name || ''; l.confirmed_doc = r.confirmed_doc || ''; changed = true; }
       }
     }
     if (changed) {
@@ -916,7 +916,7 @@ async function refreshLinkStatus() {
 function linkCell(p) {
   const cur = linkOf(p);
   const conf = lastConfirmed(p);
-  if (cur?.confirmed_at) return `<span class="lk ok">${icon('check', 12)} Confirmado</span><div class="mut" style="font-size:11px">${when(cur.confirmed_at)}</div>`;
+  if (cur?.confirmed_at) return `<span class="lk ok">${icon('check', 12)} Confirmado</span><div class="mut" style="font-size:11px">${when(cur.confirmed_at)}</div>${cur.confirmed_name ? `<div class="mut" style="font-size:11px">${esc(cur.confirmed_name)}${cur.confirmed_doc ? ` · ${esc(fmtDoc(cur.confirmed_doc))}` : ''}</div>` : ''}`;
   if (cur) return `<span class="lk wait">${icon('clock', 12)} Aguardando</span>${conf ? `<div class="mut" style="font-size:11px">Anterior confirmado ${when(conf.confirmed_at)}</div>` : ''}`;
   return `<span class="mut">—</span>${conf ? `<div class="mut" style="font-size:11px">Anterior confirmado ${when(conf.confirmed_at)}</div>` : ''}`;
 }
