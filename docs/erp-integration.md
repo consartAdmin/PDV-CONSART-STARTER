@@ -17,6 +17,9 @@ app.use('/api/reports/pdv-sales', pdvSalesReportRoutes); // relatório de vendas
 | GET | `/config` | Configuração da loja/caixa |
 | GET | `/catalogo?limit=&offset=` | Produtos para o catálogo offline |
 | GET | `/clientes?q=` | Busca de clientes (Salvar venda) |
+| POST | `/vendas-salvas/comprovantes` | Gera o link do comprovante da venda salva |
+| GET | `/vendas-salvas/comprovantes/status?tokens=` | Confirmações dos clientes |
+| GET/POST | `/r/:código`, `/r/:código/confirmar` | Página pública do comprovante (sem token) |
 | GET | `/caixa/atual?terminal=` | Sessão de caixa aberta |
 | POST | `/caixa/abrir` | `{ terminal, opening_amount, notes }` |
 | POST | `/caixa/:id/movimentos` | `{ type: SANGRIA\|SUPRIMENTO, amount, reason }` |
@@ -27,7 +30,7 @@ app.use('/api/reports/pdv-sales', pdvSalesReportRoutes); // relatório de vendas
 | GET | `/vendas/:uuid/nfce` | Situação da NFC-e (com QR Code) |
 | POST | `/vendas/:uuid/nfce` | Emite ou consulta de novo a NFC-e |
 
-Todas, menos `auth/login` e `health`, exigem o token (`middleware/requirePdvAuth.js`).
+Todas, menos `auth/login`, `health` e `/r/:código`, exigem o token (`middleware/requirePdvAuth.js`).
 
 ### Cupom sem valor fiscal (PDV 1.9.0)
 
@@ -61,6 +64,19 @@ identificação, cliente, criada em, salva em, nº da atualização, itens agrup
 inclusão (os novos marcados "(NOVO)"), total e linha para assinatura do cliente. Em **Salvas** o
 botão de impressora reimprime. A venda salva automaticamente ao abrir outra não imprime.
 
+### Link para o cliente confirmar (PDV 1.10.0)
+
+Venda salva = produtos retirados na conta; a NFC-e sai só no fechamento do mês. Ao salvar, o caixa
+envia uma cópia do comprovante ao ERP da loja (`POST /vendas-salvas/comprovantes`, com token) e
+recebe um link `GET /api/pdv/r/<código>` (público, código aleatório de 32 caracteres; só quem tem o
+link abre). O operador envia pelo WhatsApp (celular do cadastro do cliente) ou copia o link. O
+cliente vê os produtos agrupados por data de retirada e toca em **Confirmo** (`POST /r/<código>/confirmar`);
+o ERP grava data/hora, IP e navegador. A tela **Salvas** consulta
+`GET /vendas-salvas/comprovantes/status?tokens=` e mostra *Aguardando* ou *Confirmado em…*.
+Cada vez que a venda é salva de novo gera um link novo. Tabela: `public."pdvSavedReceipts"`
+(criada sozinha). O link usa `PDV_PUBLIC_URL` se definida; senão, o endereço pelo qual o caixa
+chamou o ERP.
+
 ## Tabelas (criadas automaticamente pelos repositórios `*Schema`)
 
 - `public.pdv_logins` — usuários do PDV (tela `/pdv_logins` no ERP)
@@ -79,6 +95,8 @@ Dados fiscais vêm de `productsFiscalV2 → fiscalClassificationV2 → fiscalPro
 | `PDV_COMPANY_NAME` | Nome da loja no cupom |
 | `PDV_NFCE` | `off` desliga a emissão de NFC-e |
 | `PDV_NFCE_WAIT_MS` | Tempo que o caixa espera a autorização |
+| `PDV_PUBLIC_URL` | Endereço público do ERP para o link do comprovante (opcional) |
+| `PDV_TIMEZONE` | Fuso das datas na página do comprovante (padrão America/Sao_Paulo) |
 | `PDV_CUSTOMERS_TABLE` | Tabela de clientes para a busca do caixa (opcional; descoberta sozinha) |
 | `NFE_API_KEY`, `EMPRESA_CNPJ`, `NFE_AMBIENTE` | Emissão pela api-consart-fiscal (`POST /v1/nfce`) |
 | `PLUGNOTAS_API_KEY*` | Chaves legadas do emissor (relatório) |

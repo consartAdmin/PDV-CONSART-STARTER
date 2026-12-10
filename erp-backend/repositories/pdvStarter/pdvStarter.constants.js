@@ -10,6 +10,7 @@ export const TB_SALES_ITEMS = 'public."pdvSalesItems"';
 // Caixa (abertura, sangria/suprimento, fechamento)
 export const TB_CASH_SESSIONS = 'public."pdvCashSessions"';
 export const TB_CASH_MOVEMENTS = 'public."pdvCashMovements"';
+export const TB_SAVED_RECEIPTS = 'public."pdvSavedReceipts"';
 
 export const ORIGIN = 'CONSART_STARTER';
 

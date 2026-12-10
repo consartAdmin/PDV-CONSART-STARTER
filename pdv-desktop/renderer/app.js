@@ -620,7 +620,7 @@ function viewParked() {
   const list = state.parked;
   return `<main class="fx"><div class="sec fill"><div class="sh"><b>Vendas salvas</b><span class="mut">Abra a venda, receba o pagamento e a NFC-e é emitida ao concluir</span><span class="sp"></span>
       <div class="btn" data-nav="venda">${icon('cart', 16)} Voltar à venda</div></div>
-    <div class="scroll"><table class="tbl"><thead><tr><th>Criada em</th><th>Última atualização</th><th>Identificação</th><th>Cliente</th><th>Itens</th><th>Operador</th><th class="r">Total</th><th></th></tr></thead><tbody>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Criada em</th><th>Última atualização</th><th>Identificação</th><th>Cliente</th><th>Itens</th><th>Cliente confirmou</th><th>Operador</th><th class="r">Total</th><th></th></tr></thead><tbody>
     ${list.map((p) => {
       const saves = (p.saves || []).length || 1;
       const open = state.parkedOpen === p.id;
@@ -629,12 +629,13 @@ function viewParked() {
       <td><b>${esc(p.label || '—')}</b>${p.notes ? `<div class="mut" style="font-size:11px">${esc(p.notes)}</div>` : ''}</td>
       <td>${esc(p.customer?.name || '')}${p.customer?.doc ? `<div class="mut" style="font-size:11px">CPF/CNPJ ${esc(fmtDoc(p.customer.doc))}</div>` : (p.customer?.name ? '' : 'Consumidor final')}</td>
       <td>${p.cart.length} produto(s) · ${num(p.cart.reduce((s, it) => s + it.quantity, 0))} un.<div><span class="lnk" data-pkopen="${esc(p.id)}">${open ? 'Ocultar itens' : 'Ver itens e datas'}</span></div></td>
+      <td style="white-space:nowrap">${linkCell(p)}</td>
       <td>${esc(p.operator_name || '')}</td>
       <td class="r"><b>${money(parkedTotal(p))}</b></td>
-      <td class="r" style="white-space:nowrap"><span class="btn pri" data-resume="${esc(p.id)}">${icon('cart', 14, '#fff')} Abrir e concluir</span> <span class="btn" data-pkprint="${esc(p.id)}" title="Reimprimir comprovante">${icon('printer', 14)}</span> <span class="btn" data-drop="${esc(p.id)}">${icon('trash', 14)} Excluir</span></td></tr>
-      ${open ? `<tr class="pkx"><td colspan="8">${parkedDetail(p)}</td></tr>` : ''}`;
+      <td class="r" style="white-space:nowrap"><span class="btn pri" data-resume="${esc(p.id)}" title="Abrir a venda para incluir produtos ou concluir">${icon('cart', 14, '#fff')} Abrir</span> <span class="btn" data-pkshare="${esc(p.id)}" title="Enviar link para o cliente confirmar">${icon('qr', 14)} Link</span> <span class="btn" data-pkprint="${esc(p.id)}" title="Reimprimir comprovante">${icon('printer', 14)}</span> <span class="btn" data-drop="${esc(p.id)}" title="Excluir venda salva">${icon('trash', 14)}</span></td></tr>
+      ${open ? `<tr class="pkx"><td colspan="9">${parkedDetail(p)}</td></tr>` : ''}`;
     }).join('')
-      || `<tr><td colspan="8"><div class="empty">${icon('save', 40, '#cbd5e1', 1.5)}<b>Nenhuma venda salva</b>Na tela de venda, use <kbd>F9</kbd> ou "Salvar venda para concluir depois".</div></td></tr>`}
+      || `<tr><td colspan="9"><div class="empty">${icon('save', 40, '#cbd5e1', 1.5)}<b>Nenhuma venda salva</b>Na tela de venda, use <kbd>F9</kbd> ou "Salvar venda para concluir depois".</div></td></tr>`}
     </tbody></table></div></div></main>`;
 }
 
@@ -679,6 +680,10 @@ function showParkSale() {
       render();
       toast(meta ? 'Venda salva atualizada. Imprimindo o comprovante…' : 'Venda salva. Imprimindo o comprovante…', 'ok');
       printParked(saved);
+      // Link para o cliente conferir e confirmar os produtos retirados
+      const r = await createParkedLink(saved);
+      if (r.error) toast(`Venda salva. ${r.error}`, 'err');
+      else showShareModal(r.rec, r.link);
       return null;
     },
   });
@@ -774,6 +779,7 @@ async function parkCurrentSale(label, notes, customer) {
     customer: cust,
     saleDiscount: state.saleDiscount,
     cart: state.cart.map((it) => ({ ...it, added_at: it.added_at || now })),
+    links: meta?.links || [],
   };
   state.parked.unshift(record);
   await persistParked();
@@ -812,12 +818,107 @@ async function resumeParked(id) {
     notes: p.notes || '',
     operator_name: p.operator_name,
     saves: p.saves || [{ at: p.saved_at, items_added: p.cart.length, operator_name: p.operator_name || '' }],
+    links: p.links || [],
     reopened_at: new Date().toISOString(),
   };
   state.selected = state.cart.length - 1;
   state.view = 'venda';
   render();
   toast(msg, 'ok');
+}
+
+/* ── Link do comprovante: o cliente confere e confirma pelo celular ── */
+// Venda salva = produtos retirados na conta; a NFC-e sai só no fechamento do mês.
+// O comprovante fica no ERP da loja (GET /api/pdv/r/:código) e o caixa guarda os links em p.links.
+const linkOf = (p) => (p?.links || []).filter((l) => l.saved_at === p.saved_at).pop() || null;
+const lastConfirmed = (p) => (p?.links || []).filter((l) => l.confirmed_at).pop() || null;
+
+function waPhone(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.length === 10 || d.length === 11) d = `55${d}`;
+  return d.length >= 12 ? d : '';
+}
+
+async function createParkedLink(p) {
+  if (!state.token) return { error: 'Entre no ERP (online) para gerar o link.' };
+  const res = await api('POST', '/api/pdv/vendas-salvas/comprovantes', { parked: p, store_name: state.config.storeName || '' }, 15000);
+  if (res.offline) return { error: 'Sem conexão com o ERP. Gere o link depois, em Salvas.' };
+  if (!res.ok) return { error: res.status === 404 ? 'O ERP desta loja ainda não tem o comprovante por link. Atualize o ERP.' : (res.data?.message || 'Não foi possível gerar o link.') };
+  const link = { token: res.data.data.token, url: res.data.data.url, at: res.data.data.created_at, saved_at: p.saved_at, confirmed_at: null };
+  const rec = state.parked.find((x) => x.id === p.id) || p;
+  rec.links = [...(rec.links || []), link];
+  await persistParked();
+  return { link, rec };
+}
+
+async function shareParked(id) {
+  const p = state.parked.find((x) => x.id === id);
+  if (!p) return;
+  let link = linkOf(p);
+  if (!link) {
+    toast('Gerando o link do comprovante…');
+    const r = await createParkedLink(p);
+    if (r.error) return toast(r.error, 'err');
+    link = r.link;
+    if (state.view === 'salvas') render();
+  }
+  showShareModal(p, link);
+}
+
+function showShareModal(p, link) {
+  const phone = p.customer?.phone || '';
+  const text = () => `Olá${p.customer?.name ? `, ${p.customer.name}` : ''}! Segue o comprovante dos produtos retirados${state.config.storeName ? ` na ${state.config.storeName}` : ''} (${p.label}), total ${money(parkedTotal(p))}, atualizado em ${when(p.saved_at)}. Confira e confirme pelo link: ${link.url}`;
+  openModal(`${modalHead('Enviar comprovante ao cliente', `${esc(p.label)} · ${money(parkedTotal(p))} · o cliente confere os produtos e toca em "Confirmo"`)}
+    <div class="fm">
+      <label>Link do comprovante</label><div class="in"><input id="slink" value="${esc(link.url)}" readonly></div>
+      <label>WhatsApp do cliente</label><div class="in"><input id="sphone" value="${esc(phone)}" placeholder="(31) 99999-9999"></div>
+      <div class="hint">${link.confirmed_at ? `Confirmado pelo cliente em ${when(link.confirmed_at)}.` : 'Quando o cliente confirmar, aparece em Salvas como "Confirmado".'}</div>
+      <div class="err" id="merr"></div></div>
+    <div class="mf"><div class="btn" data-close>Fechar <kbd>Esc</kbd></div><div class="sp"></div>
+      <div class="btn" id="scopy">${icon('receipt', 16)} Copiar link</div>
+      <div class="btn pri big" id="swa">Enviar no WhatsApp</div></div>`, { width: 600 });
+  $('#sphone').focus();
+  $('#scopy').addEventListener('click', async () => { await window.pdv.copy(link.url); toast('Link copiado.', 'ok'); });
+  $('#swa').addEventListener('click', async () => {
+    const num = waPhone($('#sphone').value);
+    if (!num) { $('#merr').textContent = 'Informe o celular com DDD.'; return; }
+    await window.pdv.openWhatsApp(`https://wa.me/${num}?text=${encodeURIComponent(text())}`);
+    closeModal();
+  });
+}
+
+/* Atualiza "Confirmado pelo cliente" dos links pendentes (ao abrir a tela Salvas). */
+async function refreshLinkStatus() {
+  if (!state.token || state.checkingLinks) return;
+  const pending = state.parked.flatMap((p) => (p.links || []).filter((l) => !l.confirmed_at).map((l) => l.token));
+  if (!pending.length) return;
+  state.checkingLinks = true;
+  try {
+    const res = await api('GET', `/api/pdv/vendas-salvas/comprovantes/status?tokens=${encodeURIComponent(pending.slice(-150).join(','))}`, undefined, 8000);
+    if (!res.ok || !Array.isArray(res.data?.data)) return;
+    const byToken = new Map(res.data.data.map((r) => [r.token, r]));
+    let changed = false;
+    for (const p of state.parked) {
+      for (const l of p.links || []) {
+        const r = byToken.get(l.token);
+        if (r?.confirmed_at && !l.confirmed_at) { l.confirmed_at = r.confirmed_at; changed = true; }
+      }
+    }
+    if (changed) {
+      await persistParked();
+      if (state.view === 'salvas') render();
+    }
+  } finally {
+    state.checkingLinks = false;
+  }
+}
+
+function linkCell(p) {
+  const cur = linkOf(p);
+  const conf = lastConfirmed(p);
+  if (cur?.confirmed_at) return `<span class="lk ok">${icon('check', 12)} Confirmado</span><div class="mut" style="font-size:11px">${when(cur.confirmed_at)}</div>`;
+  if (cur) return `<span class="lk wait">${icon('clock', 12)} Aguardando</span>${conf ? `<div class="mut" style="font-size:11px">Anterior confirmado ${when(conf.confirmed_at)}</div>` : ''}`;
+  return `<span class="mut">—</span>${conf ? `<div class="mut" style="font-size:11px">Anterior confirmado ${when(conf.confirmed_at)}</div>` : ''}`;
 }
 
 function confirmDropParked(id) {
@@ -939,6 +1040,8 @@ function bindProducts() {
 function bindParked() {
   document.querySelectorAll('[data-resume]').forEach((el) => el.addEventListener('click', () => resumeParked(el.dataset.resume)));
   document.querySelectorAll('[data-drop]').forEach((el) => el.addEventListener('click', () => confirmDropParked(el.dataset.drop)));
+  document.querySelectorAll('[data-pkshare]').forEach((el) => el.addEventListener('click', () => shareParked(el.dataset.pkshare)));
+  refreshLinkStatus();
   document.querySelectorAll('[data-pkprint]').forEach((el) => el.addEventListener('click', () => printParked(state.parked.find((x) => x.id === el.dataset.pkprint))));
   document.querySelectorAll('[data-pkopen]').forEach((el) => el.addEventListener('click', () => {
     state.parkedOpen = state.parkedOpen === el.dataset.pkopen ? null : el.dataset.pkopen;

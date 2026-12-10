@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('pdv', {
   offlineLogin: (data) => ipcRenderer.invoke('auth:offline', data),
   printers: () => ipcRenderer.invoke('printers:list'),
   printHtml: (data) => ipcRenderer.invoke('print:html', data),
+  openWhatsApp: (url) => ipcRenderer.invoke('share:whatsapp', { url }),
+  copy: (text) => ipcRenderer.invoke('clipboard:write', text),
   info: () => ipcRenderer.invoke('app:info'),
   quit: () => ipcRenderer.invoke('app:quit'),
 });

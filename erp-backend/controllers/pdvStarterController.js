@@ -9,6 +9,8 @@ import {
   ensureSchema,
   listCatalog,
   searchCustomers,
+  createSavedReceipt,
+  receiptStatus,
   getOpenSession,
   getLastClosed,
   openSession,
@@ -109,6 +111,40 @@ export async function getCatalog(req, res) {
 export async function getCustomers(req, res) {
   try {
     return res.json({ success: true, data: await searchCustomers({ q: req.query.q, limit: req.query.limit }) });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+/* Endereço público do ERP para montar o link (atrás de proxy/Cloud Run usa os cabeçalhos X-Forwarded-*). */
+function publicBase(req) {
+  const fixed = String(process.env.PDV_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  if (fixed) return fixed;
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+// POST /api/pdv/vendas-salvas/comprovantes  { parked }  — gera o link do comprovante desta versão
+export async function postSavedReceipt(req, res) {
+  try {
+    const parked = req.body?.parked;
+    const data = await createSavedReceipt(parked, {
+      user: req.pdvUser,
+      terminal: parked?.terminal || req.pdvUser?.terminal,
+      storeName: req.body?.store_name || process.env.PDV_COMPANY_NAME || process.env.DB_NAME || '',
+    });
+    return res.status(201).json({ success: true, data: { ...data, url: `${publicBase(req)}/api/pdv/r/${data.token}` } });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// GET /api/pdv/vendas-salvas/comprovantes/status?tokens=a,b
+export async function getSavedReceiptStatus(req, res) {
+  try {
+    const tokens = String(req.query.tokens || '').split(',');
+    return res.json({ success: true, data: await receiptStatus(tokens) });
   } catch (error) {
     return sendError(res, error);
   }

@@ -212,6 +212,7 @@ function buildParkedReceiptHtml(p, config) {
       <tr><td>Salva em</td><td class="r b">${at(p.saved_at)}</td></tr>
       ${saves.length > 1 ? `<tr><td>Atualização</td><td class="r">${saves.length}ª vez salva</td></tr>` : ''}
       <tr><td>Caixa</td><td class="r">${receiptEsc(p.terminal || config.terminal || '')}</td></tr>
+      ${(() => { const l = (p.links || []).filter((x) => x.confirmed_at).pop(); return l ? `<tr><td>Cliente confirmou</td><td class="r">${at(l.confirmed_at)}</td></tr>` : ''; })()}
       <tr><td>Operador</td><td class="r">${receiptEsc(saves[saves.length - 1]?.operator_name || p.operator_name || '')}</td></tr>
     </table>
     ${p.notes ? `<hr><div>Obs.: ${receiptEsc(p.notes)}</div>` : ''}

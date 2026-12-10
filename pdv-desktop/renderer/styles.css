@@ -195,3 +195,5 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 .pkb{margin:4px 0 10px}.pkh{display:flex;align-items:center;gap:8px;font-size:12.5px;margin-bottom:4px}
 .pki{display:grid;grid-template-columns:90px 1fr 120px 110px;gap:10px;font-size:12.5px;padding:4px 0 4px 22px;border-bottom:1px dashed #e2e8f0}
 .pki b{text-align:right}
+.lk{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 9px}
+.lk.ok{background:#dcfce7;color:#166534}.lk.wait{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
