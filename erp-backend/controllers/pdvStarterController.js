@@ -116,13 +116,17 @@ export async function getCustomers(req, res) {
   }
 }
 
-/* Endereço público do ERP para montar o link (atrás de proxy/Cloud Run usa os cabeçalhos X-Forwarded-*). */
+/* Endereço público do ERP para montar o link (X-Forwarded-* + APP_BASE_PATH; PDV_PUBLIC_URL fixa tudo). */
 function publicBase(req) {
   const fixed = String(process.env.PDV_PUBLIC_URL || '').trim().replace(/\/+$/, '');
   if (fixed) return fixed;
   const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
   const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
-  return `${proto}://${host}`;
+  // Atrás do gateway (erp.consart.com.br/<empresa>) o app roda com APP_BASE_PATH=/<empresa>:
+  // sem o prefixo, o link cairia no ERP padrão do gateway (outra empresa).
+  const raw = String(process.env.APP_BASE_PATH || '').trim().replace(/\/+$/, '');
+  const base = raw && !raw.startsWith('/') ? `/${raw}` : raw;
+  return `${proto}://${host}${base}`;
 }
 
 // POST /api/pdv/vendas-salvas/comprovantes  { parked }  — gera o link do comprovante desta versão
