@@ -11,6 +11,7 @@ import {
   login,
   getConfig,
   getCatalog,
+  getCustomers,
   getCurrentSession,
   openCash,
   createCashMovement,
@@ -37,6 +38,9 @@ router.get('/config', getConfig);
 
 // GET /api/pdv/catalogo?limit=2000&offset=0
 router.get('/catalogo', getCatalog);
+
+// GET /api/pdv/clientes?q=maria  — busca de clientes (Salvar venda)
+router.get('/clientes', getCustomers);
 
 // GET /api/pdv/caixa/atual?terminal=CAIXA-01
 router.get('/caixa/atual', getCurrentSession);

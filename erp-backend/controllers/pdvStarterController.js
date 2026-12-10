@@ -8,6 +8,7 @@
 import {
   ensureSchema,
   listCatalog,
+  searchCustomers,
   getOpenSession,
   getLastClosed,
   openSession,
@@ -76,7 +77,7 @@ export async function getConfig(req, res) {
       server_time: new Date().toISOString(),
       nfce: { enabled, issuer },
       // O caixa só mostra o botão "Cupom sem valor fiscal" quando o ERP anuncia este recurso
-      features: { non_fiscal: true },
+      features: { non_fiscal: true, customers: true },
     },
   });
 }
@@ -99,6 +100,15 @@ export async function getCatalog(req, res) {
   try {
     const data = await listCatalog({ limit: req.query.limit, offset: req.query.offset });
     return res.json({ success: true, ...data });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// GET /api/pdv/clientes?q=  — busca de clientes (nome, fantasia, CPF/CNPJ ou código)
+export async function getCustomers(req, res) {
+  try {
+    return res.json({ success: true, data: await searchCustomers({ q: req.query.q, limit: req.query.limit }) });
   } catch (error) {
     return sendError(res, error);
   }

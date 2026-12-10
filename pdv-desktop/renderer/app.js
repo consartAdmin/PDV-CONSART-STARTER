@@ -31,6 +31,8 @@ const state = {
   history: [],
   favorites: {},
   parked: [],
+  parkedMeta: null, // venda salva que está aberta na tela (id, criada em, inclusões…)
+  parkedOpen: null,
   cart: [],
   selected: -1,
   customer: { doc: '', name: '' },
@@ -49,6 +51,13 @@ const money = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFract
 const num = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 const round2 = (v) => Math.round(Number(v || 0) * 100) / 100;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const when = (d) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const fmtDoc = (v) => {
+  const d = String(v || '').replace(/\D/g, '');
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  return String(v || '');
+};
 const hhmm = (d) => (d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '--:--');
 const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
 const parseMoney = (s) => Number(String(s ?? '').replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')) || 0;
@@ -147,7 +156,9 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
   const price = round2(Number(product.sale_price || 0) * factor);
   const gradeId = grade?.product_grade_id || null;
   const existing = state.cart.findIndex((it) => it.product_code === product.product_code && it.unit === u
-    && Number(it.unit_factor || 1) === Number(factor || 1) && (it.product_grade_id || null) === gradeId && !it.discount);
+    && Number(it.unit_factor || 1) === Number(factor || 1) && (it.product_grade_id || null) === gradeId && !it.discount
+    // Venda salva reaberta: o que já estava salvo fica na linha dele, com a data em que foi incluído
+    && !(state.parkedMeta && it.added_at && it.added_at < state.parkedMeta.reopened_at));
   if (existing >= 0) {
     state.cart[existing].quantity = Math.round((state.cart[existing].quantity + quantity) * 1000) / 1000;
     state.selected = existing;
@@ -162,6 +173,7 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
       unit_price: price,
       discount: 0,
       image_url: product.image_url,
+      added_at: new Date().toISOString(),
       ...(grade ? { product_grade_id: grade.product_grade_id, grade_id: grade.grade_id, grade_name: gradeLabel(grade) } : {}),
     });
     state.selected = state.cart.length - 1;
@@ -285,6 +297,7 @@ function clearSale() {
   state.customer = { doc: '', name: '' };
   state.saleDiscount = 0;
   state.results = [];
+  state.parkedMeta = null;
 }
 
 /* ── Fila offline e sincronização ──────────────────────────────────── */
@@ -503,7 +516,7 @@ function viewSale() {
 
   const rows = state.cart.map((it, i) => `
     <div class="row ${i === state.selected ? 'sel' : ''}" data-row="${i}"><span class="n">${i + 1}</span>${thumb(it)}
-      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}</span></div>
+      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
       <div class="qty"><i data-dec="${i}">${icon('minus', 14)}</i><b>${num(it.quantity)}</b><i data-inc="${i}">${icon('plus', 14)}</i></div>
       <span class="un">${money(it.unit_price)}</span>
       ${it.discount ? `<span class="dsc">− ${money(it.discount)}</span>` : '<span class="mut">—</span>'}
@@ -513,7 +526,7 @@ function viewSale() {
   return `<main class="mn"><div class="lc">
     ${favs.length ? `<div class="sec"><div class="sh"><b>Atalhos rápidos</b><span class="mut">Mais vendidos neste caixa</span></div>
       <div class="favs">${favs.map((p) => `<div class="fav" data-fav="${esc(p.product_code)}">${thumb(p, 'fi')}<div class="fn">${esc(p.description)}</div><div class="fp">${money(p.sale_price)}</div></div>`).join('')}</div></div>` : ''}
-    <div class="sec cartc"><div class="sh"><b>Itens da venda</b><span class="badge">${state.cart.length} produtos · ${num(t.units)} un.</span><span class="sp"></span>
+    <div class="sec cartc"><div class="sh"><b>Itens da venda</b><span class="badge">${state.cart.length} produtos · ${num(t.units)} un.</span>${state.parkedMeta ? `<span class="pkm">${icon('save', 13)} Venda salva <b>${esc(state.parkedMeta.label)}</b> · criada em ${when(state.parkedMeta.created_at)}</span>` : ''}<span class="sp"></span>
       <span class="mut">${state.session ? `Caixa nº ${state.session.session_id} · aberto ${hhmm(state.session.opened_at)}` : 'Caixa fechado'}</span></div>
       <div class="thd"><span class="n">#</span><span style="width:48px"></span><span style="flex:1">Produto</span><span style="width:112px;text-align:center">Qtd</span><span class="un">Unitário</span><span style="width:90px;text-align:right">Desconto</span><span class="tt">Total</span><span class="rm"></span></div>
       <div class="rows">${rows || `<div class="empty">${icon('scan', 40, '#cbd5e1', 1.5)}<b>Pronto para vender</b>Bipe um produto ou digite o nome na busca.</div>`}</div></div>
@@ -581,20 +594,47 @@ function viewHistory() {
     </tbody></table></div></div></main>`;
 }
 
-// Vendas salvas: itens guardados neste PC para concluir (pagamento + NFC-e) depois
+// Vendas salvas: itens guardados neste PC para concluir (pagamento + NFC-e) depois.
+// A mesma venda pode ser aberta e salva de novo várias vezes no mês: cada item guarda
+// a data/hora em que entrou (added_at) e a venda guarda quando foi criada e cada vez que foi salva.
+const parkedTotal = (p) => round2(p.cart.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0) - (p.saleDiscount || 0));
+
+/* Itens agrupados pelo momento em que foram incluídos (mesmo minuto = mesma inclusão), mais antigos primeiro. */
+function parkedBatches(p) {
+  const groups = new Map();
+  for (const it of p.cart) {
+    const at = it.added_at || p.created_at || p.saved_at;
+    const key = String(at || '').slice(0, 16);
+    if (!groups.has(key)) groups.set(key, { at, items: [] });
+    groups.get(key).items.push(it);
+  }
+  return [...groups.values()].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}
+
+function parkedDetail(p) {
+  return parkedBatches(p).map((g) => `<div class="pkb"><div class="pkh">${icon('clock', 13)} <b>${when(g.at)}</b><span class="mut">${g.items.length} produto(s) · ${money(g.items.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0))}</span></div>
+    ${g.items.map((it) => `<div class="pki"><span>${num(it.quantity)} ${esc(it.unit)}</span><span class="pkd">${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</span><span class="mut">Cód. ${esc(it.product_code)}</span><b>${money(it.quantity * it.unit_price - (it.discount || 0))}</b></div>`).join('')}</div>`).join('');
+}
+
 function viewParked() {
   const list = state.parked;
-  const total = (p) => round2(p.cart.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0) - (p.saleDiscount || 0));
-  const when = (d) => new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   return `<main class="fx"><div class="sec fill"><div class="sh"><b>Vendas salvas</b><span class="mut">Abra a venda, receba o pagamento e a NFC-e é emitida ao concluir</span><span class="sp"></span>
       <div class="btn" data-nav="venda">${icon('cart', 16)} Voltar à venda</div></div>
-    <div class="scroll"><table class="tbl"><thead><tr><th>Salva em</th><th>Identificação</th><th>Cliente</th><th>Itens</th><th>Operador</th><th class="r">Total</th><th></th></tr></thead><tbody>
-    ${list.map((p) => `<tr><td>${when(p.saved_at)}</td><td><b>${esc(p.label || '—')}</b>${p.notes ? `<div class="mut" style="font-size:11px">${esc(p.notes)}</div>` : ''}</td>
-      <td>${esc(p.customer?.name || '')}${p.customer?.doc ? `<div class="mut" style="font-size:11px">CPF/CNPJ ${esc(p.customer.doc)}</div>` : (p.customer?.name ? '' : 'Consumidor final')}</td>
-      <td>${p.cart.length} produto(s) · ${num(p.cart.reduce((s, it) => s + it.quantity, 0))} un.</td><td>${esc(p.operator_name || '')}</td>
-      <td class="r"><b>${money(total(p))}</b></td>
-      <td class="r" style="white-space:nowrap"><span class="btn pri" data-resume="${esc(p.id)}">${icon('cart', 14, '#fff')} Abrir e concluir</span> <span class="btn" data-drop="${esc(p.id)}">${icon('trash', 14)} Excluir</span></td></tr>`).join('')
-      || `<tr><td colspan="7"><div class="empty">${icon('save', 40, '#cbd5e1', 1.5)}<b>Nenhuma venda salva</b>Na tela de venda, use <kbd>F9</kbd> ou "Salvar venda para concluir depois".</div></td></tr>`}
+    <div class="scroll"><table class="tbl"><thead><tr><th>Criada em</th><th>Última atualização</th><th>Identificação</th><th>Cliente</th><th>Itens</th><th>Operador</th><th class="r">Total</th><th></th></tr></thead><tbody>
+    ${list.map((p) => {
+      const saves = (p.saves || []).length || 1;
+      const open = state.parkedOpen === p.id;
+      return `<tr><td style="white-space:nowrap">${when(p.created_at || p.saved_at)}</td>
+      <td style="white-space:nowrap">${when(p.saved_at)}${saves > 1 ? `<div class="mut" style="font-size:11px">Salva ${saves} vezes</div>` : ''}</td>
+      <td><b>${esc(p.label || '—')}</b>${p.notes ? `<div class="mut" style="font-size:11px">${esc(p.notes)}</div>` : ''}</td>
+      <td>${esc(p.customer?.name || '')}${p.customer?.doc ? `<div class="mut" style="font-size:11px">CPF/CNPJ ${esc(fmtDoc(p.customer.doc))}</div>` : (p.customer?.name ? '' : 'Consumidor final')}</td>
+      <td>${p.cart.length} produto(s) · ${num(p.cart.reduce((s, it) => s + it.quantity, 0))} un.<div><span class="lnk" data-pkopen="${esc(p.id)}">${open ? 'Ocultar itens' : 'Ver itens e datas'}</span></div></td>
+      <td>${esc(p.operator_name || '')}</td>
+      <td class="r"><b>${money(parkedTotal(p))}</b></td>
+      <td class="r" style="white-space:nowrap"><span class="btn pri" data-resume="${esc(p.id)}">${icon('cart', 14, '#fff')} Abrir e concluir</span> <span class="btn" data-drop="${esc(p.id)}">${icon('trash', 14)} Excluir</span></td></tr>
+      ${open ? `<tr class="pkx"><td colspan="8">${parkedDetail(p)}</td></tr>` : ''}`;
+    }).join('')
+      || `<tr><td colspan="8"><div class="empty">${icon('save', 40, '#cbd5e1', 1.5)}<b>Nenhuma venda salva</b>Na tela de venda, use <kbd>F9</kbd> ou "Salvar venda para concluir depois".</div></td></tr>`}
     </tbody></table></div></div></main>`;
 }
 
@@ -602,37 +642,137 @@ async function persistParked() {
   await window.pdv.write('parked', state.parked);
 }
 
+/* ── Salvar venda: identificação livre ou cliente do ERP ───────────── */
+const customersOn = () => state.config.features?.customers !== false;
+
+function customerLine(c) {
+  return [c.trade_name && c.trade_name !== c.name ? c.trade_name : '', c.doc ? `CPF/CNPJ ${fmtDoc(c.doc)}` : '', c.phone, c.city, c.id ? `Cód. ${c.id}` : '']
+    .filter(Boolean).map(esc).join(' · ');
+}
+
 function showParkSale() {
   if (!state.cart.length) return toast('Adicione itens antes de salvar a venda.');
   const t = cartTotals();
+  const meta = state.parkedMeta;
+  let picked = state.customer.id ? { ...state.customer } : null;
+  let found = [];
+  let hi = -1;
+  let seq = 0;
+  let timer;
+
+  const label0 = meta?.label || state.customer.name || '';
   simpleForm({
-    title: 'Salvar venda',
-    sub: `${state.cart.length} produto(s) · ${money(t.total)} · fica salva neste caixa para concluir e emitir a NFC-e depois`,
-    fields: `<label>Identificação</label><div class="in"><input name="label" value="${esc(state.customer.name || '')}" placeholder="Ex.: nome do cliente, placa, nº do pedido"></div>
-      <label>Observação (opcional)</label><div class="in"><input name="notes" placeholder="Ex.: volta para pagar às 15h"></div>`,
-    okLabel: 'Salvar venda',
+    title: meta ? 'Atualizar venda salva' : 'Salvar venda',
+    sub: meta
+      ? `${esc(meta.label)} · criada em ${when(meta.created_at)} · ${state.cart.length} produto(s) · ${money(t.total)}`
+      : `${state.cart.length} produto(s) · ${money(t.total)} · fica salva neste caixa para concluir e emitir a NFC-e depois`,
+    fields: `<label>Identificação ou cliente</label>
+      <div class="csr"><div class="in">${icon('search', 16, '#64748b')}<input name="label" id="plabel" autocomplete="off" spellcheck="false" value="${esc(label0)}" placeholder="Busque o cliente (nome, CPF/CNPJ, código) ou digite placa, nº do pedido"></div>
+      <div class="results" id="cres" hidden></div></div>
+      <div id="cpick"></div><div class="hint" id="chint"></div>
+      <label>Observação (opcional)</label><div class="in"><input name="notes" value="${esc(meta?.notes || '')}" placeholder="Ex.: volta para pagar às 15h"></div>`,
+    okLabel: meta ? 'Salvar alterações' : 'Salvar venda',
     onOk: async ({ label, notes }) => {
-      await parkCurrentSale(String(label || '').trim().toUpperCase(), String(notes || '').trim());
+      const text = String(label || '').trim().toUpperCase();
+      await parkCurrentSale(text, String(notes || '').trim(), picked);
       closeModal();
       render();
-      toast('Venda salva. Abra em "Salvas" para concluir e emitir a NFC-e.', 'ok');
+      toast(meta ? 'Venda salva atualizada. Os itens novos ficaram com a data de hoje.' : 'Venda salva. Abra em "Salvas" para concluir e emitir a NFC-e.', 'ok');
       return null;
     },
   });
+
+  const input = $('#plabel');
+  const box = $('#cres');
+  const hint = (msg) => { $('#chint').innerHTML = msg || ''; };
+  const drawPick = () => {
+    $('#cpick').innerHTML = picked
+      ? `<div class="cpk">${icon('user', 16, '#16a34a')}<div><b>${esc(picked.name)}</b><span>${customerLine(picked) || 'Cliente do ERP'}</span></div><span class="cls" id="cunpick" title="Desvincular cliente">${icon('x', 16)}</span></div>`
+      : '';
+    $('#cunpick')?.addEventListener('click', () => { picked = null; drawPick(); input.focus(); });
+  };
+  const close = () => { box.hidden = true; box.innerHTML = ''; found = []; hi = -1; };
+  const drawList = () => {
+    box.hidden = !found.length;
+    box.innerHTML = found.map((c, i) => `<div class="res ${i === hi ? 'on' : ''}" data-ci="${i}">${icon('user', 18, '#64748b')}<div class="pd" style="flex:1"><b>${esc(c.name)}</b><div class="mut" style="font-size:11.5px">${customerLine(c)}</div></div></div>`).join('');
+    box.querySelectorAll('[data-ci]').forEach((el) => el.addEventListener('mousedown', (e) => { e.preventDefault(); choose(Number(el.dataset.ci)); }));
+  };
+  const choose = (i) => {
+    const c = found[i];
+    if (!c) return;
+    const doc = String(c.doc || '').replace(/\D/g, '');
+    picked = { id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city };
+    input.value = picked.name;
+    close();
+    drawPick();
+    hint('');
+  };
+  const search = async () => {
+    const term = input.value.trim();
+    if (term.length < 2 || !customersOn()) { close(); return; }
+    const mine = ++seq;
+    hint('Buscando clientes no ERP…');
+    const res = await api('GET', `/api/pdv/clientes?q=${encodeURIComponent(term)}&limit=15`, undefined, 8000);
+    if (mine !== seq || !document.body.contains(input)) return;
+    if (res.offline) { close(); return hint('Sem conexão com o ERP: a busca de clientes não está disponível. O texto digitado fica como identificação.'); }
+    if (!res.ok) {
+      close();
+      return hint(res.status === 404 || res.status === 501
+        ? 'O ERP desta loja ainda não tem a busca de clientes. O texto digitado fica como identificação.'
+        : esc(res.data?.message || 'Não foi possível buscar clientes.'));
+    }
+    found = Array.isArray(res.data?.data) ? res.data.data : [];
+    hi = found.length ? 0 : -1;
+    drawList();
+    hint(found.length ? '↑ ↓ para escolher, Enter para vincular o cliente' : 'Nenhum cliente encontrado. O texto digitado fica como identificação.');
+  };
+
+  drawPick();
+  if (!customersOn()) hint('O ERP desta loja ainda não tem a busca de clientes. Digite a identificação.');
+  input.addEventListener('input', () => {
+    if (picked && input.value.trim().toUpperCase() !== picked.name) { picked = null; drawPick(); }
+    clearTimeout(timer);
+    timer = setTimeout(search, 300);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
+      drawList();
+    } else if (e.key === 'Enter' && hi >= 0) {
+      e.preventDefault();
+      choose(hi);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
   return null;
 }
 
-async function parkCurrentSale(label, notes) {
+async function parkCurrentSale(label, notes, customer) {
+  const now = new Date().toISOString();
+  const meta = state.parkedMeta;
+  const before = meta?.reopened_at;
+  const added = state.cart.filter((it) => !before || !it.added_at || it.added_at >= before).length;
+  const cust = customer
+    ? { id: customer.id, name: customer.name, doc: customer.doc || '', phone: customer.phone || null, trade_name: customer.trade_name || null, city: customer.city || null }
+    : { ...state.customer };
   state.parked.unshift({
-    id: crypto.randomUUID(),
-    saved_at: new Date().toISOString(),
-    operator_name: state.user?.full_name || '',
+    id: meta?.id || crypto.randomUUID(),
+    created_at: meta?.created_at || now,
+    saved_at: now,
+    saves: [...(meta?.saves || []), { at: now, items_added: added, operator_name: state.user?.full_name || '' }],
+    operator_name: meta?.operator_name || state.user?.full_name || '',
     terminal: state.config.terminal,
-    label: label || `VENDA ${hhmm(new Date())}`,
+    label: label || meta?.label || (customer?.name) || `VENDA ${hhmm(new Date())}`,
     notes,
-    customer: { ...state.customer },
+    customer: cust,
     saleDiscount: state.saleDiscount,
-    cart: state.cart.map((it) => ({ ...it })),
+    cart: state.cart.map((it) => ({ ...it, added_at: it.added_at || now })),
   });
   await persistParked();
   clearSale();
@@ -642,17 +782,28 @@ async function resumeParked(id) {
   const idx = state.parked.findIndex((p) => p.id === id);
   if (idx < 0) return;
   const p = state.parked[idx];
-  let msg = `Venda "${p.label}" aberta. Finalize (F10) para emitir a NFC-e.`;
+  let msg = `Venda "${p.label}" aberta. Finalize (F10) para emitir a NFC-e ou salve de novo (F9).`;
   // Havia itens na tela: guarda a venda atual em vez de perder
   if (state.cart.length) {
-    await parkCurrentSale('', 'Salva automaticamente ao abrir outra venda');
+    await parkCurrentSale('', state.parkedMeta?.notes || 'Salva automaticamente ao abrir outra venda');
     msg = `Venda "${p.label}" aberta. A venda que estava na tela foi salva.`;
   }
   state.parked = state.parked.filter((x) => x.id !== id);
   await persistParked();
-  state.cart = p.cart.map((it) => ({ ...it }));
+  const createdAt = p.created_at || p.saved_at;
+  // Vendas salvas antes desta versão não têm data por item: usa a data em que foram salvas
+  state.cart = p.cart.map((it) => ({ ...it, added_at: it.added_at || p.saved_at || createdAt }));
   state.customer = { doc: '', name: '', ...p.customer };
   state.saleDiscount = Number(p.saleDiscount) || 0;
+  state.parkedMeta = {
+    id: p.id,
+    created_at: createdAt,
+    label: p.label,
+    notes: p.notes || '',
+    operator_name: p.operator_name,
+    saves: p.saves || [{ at: p.saved_at, items_added: p.cart.length, operator_name: p.operator_name || '' }],
+    reopened_at: new Date().toISOString(),
+  };
   state.selected = state.cart.length - 1;
   state.view = 'venda';
   render();
@@ -778,6 +929,10 @@ function bindProducts() {
 function bindParked() {
   document.querySelectorAll('[data-resume]').forEach((el) => el.addEventListener('click', () => resumeParked(el.dataset.resume)));
   document.querySelectorAll('[data-drop]').forEach((el) => el.addEventListener('click', () => confirmDropParked(el.dataset.drop)));
+  document.querySelectorAll('[data-pkopen]').forEach((el) => el.addEventListener('click', () => {
+    state.parkedOpen = state.parkedOpen === el.dataset.pkopen ? null : el.dataset.pkopen;
+    render();
+  }));
 }
 
 function bindClosing() {
@@ -995,7 +1150,9 @@ function showCustomer() {
     onOk: ({ doc, name }) => {
       const digits = String(doc || '').replace(/\D/g, '');
       if (digits && digits.length !== 11 && digits.length !== 14) return 'CPF deve ter 11 dígitos e CNPJ 14.';
-      state.customer = { doc: digits ? String(doc).trim() : '', name: String(name || '').trim().toUpperCase() };
+      const nm = String(name || '').trim().toUpperCase();
+      // Mantém o vínculo com o cliente do ERP enquanto o nome for o mesmo
+      state.customer = { ...(state.customer.id && state.customer.name === nm ? state.customer : {}), doc: digits ? String(doc).trim() : '', name: nm };
       closeModal();
       render();
       return null;

@@ -16,6 +16,7 @@ app.use('/api/reports/pdv-sales', pdvSalesReportRoutes); // relatório de vendas
 | GET | `/health` | Checagem de conexão (sem token) |
 | GET | `/config` | Configuração da loja/caixa |
 | GET | `/catalogo?limit=&offset=` | Produtos para o catálogo offline |
+| GET | `/clientes?q=` | Busca de clientes (Salvar venda) |
 | GET | `/caixa/atual?terminal=` | Sessão de caixa aberta |
 | POST | `/caixa/abrir` | `{ terminal, opening_amount, notes }` |
 | POST | `/caixa/:id/movimentos` | `{ type: SANGRIA\|SUPRIMENTO, amount, reason }` |
@@ -36,6 +37,25 @@ entra no caixa normalmente, mas nunca emite NFC-e para ela (`POST /vendas/:uuid/
 O resumo do caixa traz `indicators.non_fiscal`. O botão só fica ativo quando `GET /config`
 responde `features.non_fiscal: true`, então o ERP precisa ser atualizado antes de usar.
 
+### Salvar venda com cliente do ERP e datas das inclusões (PDV 1.10.0)
+
+`GET /clientes?q=` busca clientes por nome, nome fantasia, CPF/CNPJ (só dígitos) ou código e
+devolve até 20 `{ id, name, trade_name, doc, phone, city }`. O campo **Identificação** do modal
+"Salvar venda" usa essa busca; o texto livre (placa, nº do pedido) continua valendo quando
+nenhum cliente é escolhido. Cliente escolhido vai para a venda salva e, ao concluir, nome e
+CPF/CNPJ seguem para a NFC-e como no F5.
+
+A tabela de clientes é descoberta no `information_schema` na primeira busca
+(`PDV_CUSTOMERS_TABLE`, senão `customers`, `clients`, `clientes`…), com as colunas mais comuns
+de nome/documento/telefone. Sem tabela, a rota responde 501 e o caixa segue só com texto livre.
+`GET /config` anuncia `features.customers: true`.
+
+As vendas salvas continuam só no PC do caixa. Cada item guarda `added_at` (quando entrou na
+venda) e a venda guarda `created_at`, `saved_at` (última vez) e `saves[]`. Ao reabrir uma venda
+salva, os itens antigos mostram "Incluído dd/mm/aaaa hh:mm" e um produto bipado de novo entra em
+linha nova, para não perder a data da primeira inclusão. Em **Salvas**, "Ver itens e datas"
+agrupa os itens por inclusão.
+
 ## Tabelas (criadas automaticamente pelos repositórios `*Schema`)
 
 - `public.pdv_logins` — usuários do PDV (tela `/pdv_logins` no ERP)
@@ -54,6 +74,7 @@ Dados fiscais vêm de `productsFiscalV2 → fiscalClassificationV2 → fiscalPro
 | `PDV_COMPANY_NAME` | Nome da loja no cupom |
 | `PDV_NFCE` | `off` desliga a emissão de NFC-e |
 | `PDV_NFCE_WAIT_MS` | Tempo que o caixa espera a autorização |
+| `PDV_CUSTOMERS_TABLE` | Tabela de clientes para a busca do caixa (opcional; descoberta sozinha) |
 | `NFE_API_KEY`, `EMPRESA_CNPJ`, `NFE_AMBIENTE` | Emissão pela api-consart-fiscal (`POST /v1/nfce`) |
 | `PLUGNOTAS_API_KEY*` | Chaves legadas do emissor (relatório) |
 
