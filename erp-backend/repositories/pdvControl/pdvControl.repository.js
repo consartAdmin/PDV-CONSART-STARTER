@@ -100,7 +100,7 @@ export async function listSavedSales({ status, q, from, to, limit } = {}) {
        FROM ${TB_SAVED_SALES} v
        LEFT JOIN LATERAL (
          SELECT token, created_at, confirmed_at, confirmed_name, confirmed_doc
-           FROM ${TB_SAVED_RECEIPTS} WHERE parked_id = v.parked_id ORDER BY created_at DESC LIMIT 1
+           FROM ${TB_SAVED_RECEIPTS} WHERE parked_id = v.parked_id AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
        ) r ON true
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY v.saved_at DESC NULLS LAST
@@ -120,7 +120,7 @@ export async function savedSaleDetail(parkedId) {
   const { rows: receipts } = await pool.query(
     `SELECT token, created_at, viewed_at, confirmed_at, confirmed_name, confirmed_doc, confirmed_ip, signature,
             total::float AS total, operator_name, payload
-       FROM ${TB_SAVED_RECEIPTS} WHERE parked_id = $1 ORDER BY created_at DESC`,
+       FROM ${TB_SAVED_RECEIPTS} WHERE parked_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC`,
     [parkedId],
   );
   if (!rows[0] && !receipts.length) return null;

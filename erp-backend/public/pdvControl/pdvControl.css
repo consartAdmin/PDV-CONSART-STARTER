@@ -65,3 +65,7 @@
   .pc-cards { grid-template-columns: repeat(2, 1fr); }
   .pc-split { grid-template-columns: 1fr; }
 }
+
+.pc-acts { display: flex; gap: 18px; align-items: center; margin-top: 4px; }
+.pc-del { color: #b91c1c !important; }
+.pc-del.is-armed { background: #fee2e2; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
