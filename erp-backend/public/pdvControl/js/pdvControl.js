@@ -19,7 +19,7 @@ const fmtDoc = (v, mask = false) => {
 };
 const PAY = { DINHEIRO: 'Dinheiro', PIX: 'PIX', DEBITO: 'Débito', CREDITO: 'Crédito', OUTROS: 'Outros' };
 // Prefixo da empresa no gateway (ex.: /sodiminas) para o link público do cliente
-const BASE = window.location.pathname.split('/public/')[0] || '';
+const BASE = window.location.pathname.replace(/\/(public\/)?pdvControl\/.*$/i, '');
 
 const state = { tab: 'caixas', data: {} };
 
