@@ -40,6 +40,8 @@ export function ensureTable() {
       ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS confirmed_name TEXT;
       ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS confirmed_doc VARCHAR(20);
       ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS signature TEXT;
+      ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+      ALTER TABLE ${TB_SAVED_RECEIPTS} ADD COLUMN IF NOT EXISTS deleted_by TEXT;
     `).catch((error) => { ready = null; throw error; });
   }
   return ready;
@@ -118,7 +120,7 @@ export async function receiptStatus(tokens) {
 export async function findReceipt(token) {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
   await ensureTable();
-  const { rows } = await pool.query(`SELECT * FROM ${TB_SAVED_RECEIPTS} WHERE token = $1`, [token]);
+  const { rows } = await pool.query(`SELECT * FROM ${TB_SAVED_RECEIPTS} WHERE token = $1 AND deleted_at IS NULL`, [token]);
   const row = rows[0];
   if (row && !row.viewed_at) {
     await pool.query(`UPDATE ${TB_SAVED_RECEIPTS} SET viewed_at = NOW() WHERE token = $1 AND viewed_at IS NULL`, [token]).catch(() => {});
@@ -161,9 +163,29 @@ export async function confirmReceipt(token, { ip, userAgent, name, doc, signatur
     `UPDATE ${TB_SAVED_RECEIPTS}
         SET confirmed_at = NOW(), confirmed_ip = $2, confirmed_ua = $3,
             confirmed_name = $4, confirmed_doc = $5, signature = $6
-      WHERE token = $1 AND confirmed_at IS NULL`,
+      WHERE token = $1 AND confirmed_at IS NULL AND deleted_at IS NULL`,
     [token, text(ip, 80), text(userAgent, 300), text(String(name || '').toUpperCase(), 200), String(doc || '').replace(/\D/g, '').slice(0, 20), String(signature || '')],
   );
   const { rows } = await pool.query(`SELECT * FROM ${TB_SAVED_RECEIPTS} WHERE token = $1`, [token]);
   return rows[0] || null;
+}
+
+/** Tela Controle do PDV: exclui um link que o cliente ainda não confirmou. O link deixa de abrir. */
+export async function deletePendingReceipt(token, user) {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
+  await ensureTable();
+  const { rows } = await pool.query(`SELECT token, confirmed_at, deleted_at FROM ${TB_SAVED_RECEIPTS} WHERE token = $1`, [token]);
+  if (!rows[0] || rows[0].deleted_at) return null;
+  if (rows[0].confirmed_at) {
+    const error = new Error('Confirmação já feita pelo cliente não pode ser excluída.');
+    error.statusCode = 409;
+    error.code = 'RECEIPT_CONFIRMED';
+    throw error;
+  }
+  const { rowCount } = await pool.query(
+    `UPDATE ${TB_SAVED_RECEIPTS} SET deleted_at = NOW(), deleted_by = $2 WHERE token = $1 AND confirmed_at IS NULL AND deleted_at IS NULL`,
+    [token, text(user?.name || user?.user_id, 120)],
+  );
+  if (!rowCount) return null;
+  return { token, deleted: true };
 }

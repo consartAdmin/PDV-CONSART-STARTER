@@ -189,7 +189,7 @@ function receiptBody(sale, receipts) {
   const conf = receipts.map((r) => `<div class="pc-conf"><div>
       <b>${r.confirmed_at ? '✓ Confirmado' : 'Aguardando confirmação'}</b> <span class="pc-sub">Link enviado em ${at(r.created_at)} · versão de ${at(r.saved_at)}${r.viewed_at ? ` · aberto em ${at(r.viewed_at)}` : ' · ainda não aberto'}</span>
       ${r.confirmed_at ? `<span class="pc-sub">${esc(r.confirmed_name || '')} · ${fmtDoc(r.confirmed_doc)} · ${at(r.confirmed_at)}${r.confirmed_ip ? ` · IP ${esc(r.confirmed_ip)}` : ''}</span>` : ''}
-      <button class="pc-link" data-open-link="${esc(r.token)}">Abrir página do cliente</button>
+      <span class="pc-acts"><button class="pc-link" data-open-link="${esc(r.token)}">Abrir página do cliente</button>${r.confirmed_at ? '' : `<button class="pc-link pc-del" data-del-receipt="${esc(r.token)}">Excluir</button>`}</span>
     </div>${r.signature ? `<img alt="Assinatura" src="${esc(r.signature)}">` : '<span></span>'}</div>`).join('');
   return `
     <span class="pc-tag">NÃO É DOCUMENTO FISCAL · A NOTA SAI NO FECHAMENTO</span>
@@ -216,6 +216,28 @@ async function openSalva(id) {
     `<button class="btn btn-new btn-sm" data-print>🖨️ Imprimir</button>`,
   ]);
   $('#pc-modal [data-print]')?.addEventListener('click', () => printHtml('Comprovante de produtos retirados', body));
+  $$('#pc-modal [data-del-receipt]').forEach((b) => b.addEventListener('click', () => deleteReceipt(b, id)));
+}
+
+/** Exclui confirmação pendente: 1º clique pede confirmação, 2º clique exclui. */
+async function deleteReceipt(btn, parkedId) {
+  const reset = () => { btn.disabled = false; btn.classList.toggle('is-armed', false); btn.textContent = 'Excluir'; };
+  if (!btn.classList.contains('is-armed')) {
+    btn.classList.toggle('is-armed', true);
+    btn.textContent = 'Clique de novo para excluir';
+    setTimeout(() => { if (btn.isConnected && !btn.disabled) reset(); }, 4000);
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Excluindo…';
+  try {
+    await apiFetch(`${API}/comprovantes/${encodeURIComponent(btn.dataset.delReceipt)}`, { method: 'DELETE' });
+    await openSalva(parkedId);
+    loadAll();
+  } catch (error) {
+    reset();
+    alert(error.message);
+  }
 }
 
 function printHtml(title, body) {

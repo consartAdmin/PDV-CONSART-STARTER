@@ -12,6 +12,7 @@ import {
   getSavedSales,
   getSavedSaleDetail,
   getOccurrences,
+  deleteReceipt,
 } from '../controllers/pdvControlController.js';
 
 const router = Router();
@@ -24,5 +25,6 @@ router.get('/caixas/:id', getSessionDetail);
 router.get('/vendas-salvas', getSavedSales);
 router.get('/vendas-salvas/:id', getSavedSaleDetail);
 router.get('/ocorrencias', getOccurrences);
+router.delete('/comprovantes/:token', deleteReceipt);
 
 export default router;
