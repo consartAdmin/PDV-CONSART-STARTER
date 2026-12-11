@@ -2,9 +2,14 @@ name: Gerar instalador PDV (Consart Starter)
 
 # Gera o instalador Windows (.exe) da frente de caixa em pdv-desktop/.
 # Rode em Actions → "Gerar instalador PDV" → Run workflow e baixe o
-# arquivo em "Artifacts" no fim da execução.
+# arquivo em "Artifacts" no fim da execução. O .exe também é publicado em
+# Releases (aba "Releases" do repositório), com um link fixo para a última
+# versão: .../releases/latest
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -32,3 +37,16 @@ jobs:
           name: consart-starter-instalador
           path: pdv-desktop/dist/*.exe
           if-no-files-found: error
+
+      - name: Publicar em Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.exe --clobber
+          else
+            gh release create "$TAG" dist/*.exe --title "PDV $VERSION" --notes "Instalador Windows do PDV Consart Starter $VERSION." --target "$GITHUB_SHA" --latest
+          fi
