@@ -1750,6 +1750,11 @@ async function showSetup(firstRun, tab = 'caixa') {
           <div><label>Espaço no final</label><div class="in"><input name="print_feed" type="number" step="1" min="0" max="40" value="${pr.feed}"><span class="mut">mm</span></div></div>
         </div>
         <span class="hint">Espaço no final: papel em branco antes do corte.</span>
+        <div class="two">
+          <div><label>Fonte</label><div class="in"><select name="print_font"><option value="sans" ${pr.font === 'sans' ? 'selected' : ''}>Arial (mais nítida)</option><option value="mono" ${pr.font === 'mono' ? 'selected' : ''}>Courier (antiga)</option></select></div></div>
+          <div><label>Escurecer letra</label><div class="in"><select name="print_dark"><option value="normal" ${pr.dark === 'normal' ? 'selected' : ''}>Normal</option><option value="forte" ${pr.dark === 'forte' ? 'selected' : ''}>Forte (negrito)</option><option value="maxima" ${pr.dark === 'maxima' ? 'selected' : ''}>Máxima</option></select></div></div>
+        </div>
+        <span class="hint">Letra clara ou falhada: use Arial e Escurecer Forte ou Máxima.</span>
         <div class="prb"><span class="btn" id="ptest">${icon('printer', 16)} Imprimir teste</span><span class="btn" id="pdef">Voltar ao padrão</span></div>
         <span class="hint" id="pmsg"></span>
       </div>
@@ -1770,7 +1775,7 @@ async function showSetup(firstRun, tab = 'caixa') {
     const f = Object.fromEntries(new FormData($('#sf')).entries());
     return {
       printer: f.printer || '',
-      print: printSettings({ print: { paper: f.print_paper, width: f.print_width, marginLeft: f.print_marginLeft, fontSize: f.print_fontSize, feed: f.print_feed } }),
+      print: printSettings({ print: { paper: f.print_paper, width: f.print_width, marginLeft: f.print_marginLeft, fontSize: f.print_fontSize, feed: f.print_feed, font: f.print_font, dark: f.print_dark } }),
     };
   };
   const refreshPreview = () => {
@@ -1794,7 +1799,7 @@ async function showSetup(firstRun, tab = 'caixa') {
   $('#pdef').addEventListener('click', () => {
     const f = $('#sf');
     const paper = Number(formPrint().print.paper);
-    f.print_width.value = PRINT_PAPERS[paper].width; f.print_marginLeft.value = 0; f.print_fontSize.value = PRINT_DEFAULTS.fontSize; f.print_feed.value = PRINT_DEFAULTS.feed;
+    f.print_width.value = PRINT_PAPERS[paper].width; f.print_marginLeft.value = 0; f.print_fontSize.value = PRINT_DEFAULTS.fontSize; f.print_feed.value = PRINT_DEFAULTS.feed; f.print_font.value = PRINT_DEFAULTS.font; f.print_dark.value = PRINT_DEFAULTS.dark;
     refreshPreview();
   });
   $('#ptest').addEventListener('click', async () => {
