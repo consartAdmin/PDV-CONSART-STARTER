@@ -498,7 +498,7 @@ function renderHeaderOnly() {
 }
 
 function keysBar() {
-  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F8', 'Sem valor fiscal'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
+  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
   return `<footer class="kb">${k.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('')}<span class="sp"></span>
     <span class="ver">Consart Starter v${esc(state.version || '1.0')} · Fila: <b id="fila">${state.queue.length}</b></span></footer>`;
 }
@@ -540,7 +540,6 @@ function viewSale() {
     <div class="total"><span>TOTAL A PAGAR</span><b>${money(t.total)}</b><small>${state.cart.length ? `${state.cart.length} produto(s)` : 'Nenhum item'}</small></div>
     <div class="pays">${PAYMENT_METHODS.slice(0, 4).map((m, i) => `<div class="pay" data-pay="${m.code}">${icon(m.icon, 22)}<b>${m.short}</b><kbd>${i + 1}</kbd></div>`).join('')}</div>
     <div class="fin ${state.cart.length ? '' : 'disabled'}" data-act="finish">Finalizar venda <kbd>F10</kbd></div>
-    <div class="nfb ${state.cart.length && nonFiscalOn() ? '' : 'disabled'}" data-act="nonfiscal"${nonFiscalOn() ? '' : ' title="O ERP desta loja ainda não aceita venda sem valor fiscal. Atualize o ERP."'}>${icon('receipt', 18)}<span><b>Cupom sem valor fiscal</b><small>Conclui a venda sem emitir NFC-e</small></span><kbd>F8</kbd></div>
     <div class="park ${state.cart.length ? '' : 'disabled'}" data-act="park">${icon('save', 16)}Salvar venda para concluir depois<kbd>F9</kbd></div>
     <div class="acts"><span data-act="discount">${icon('tag', 15)}Desconto</span><span data-act="remove">${icon('del', 15)}Remover item</span><span class="red" data-act="cancel">${icon('x', 15)}Cancelar venda</span></div>
   </div></main>`;
@@ -1131,7 +1130,6 @@ async function action(act) {
     case 'remove': return removeItem(state.selected);
     case 'cancel': return confirmCancel();
     case 'finish': return showPayment();
-    case 'nonfiscal': return showPayment(null, { nonFiscal: true });
     case 'park': return showParkSale();
     case 'open-cash': return showOpenCash();
     case 'close-cash': return closeCash();
@@ -1193,7 +1191,6 @@ document.addEventListener('keydown', (e) => {
     F5: () => showCustomer(),
     F6: () => showCashMovement('SANGRIA'),
     F7: () => showCashMovement('SUPRIMENTO'),
-    F8: () => showPayment(null, { nonFiscal: true }),
     F9: () => showParkSale(),
     F10: () => showPayment(),
     Delete: () => removeItem(state.selected),
@@ -1449,7 +1446,7 @@ function renderPayment() {
 /*
  * "Concluir venda": o caixa escolhe NFC-e ou Cupom (sem valor fiscal).
  * Só pergunta quando as duas opções existem: NFC-e ligada no ERP e o ERP aceita venda sem valor fiscal.
- * Venda aberta pelo F8 já é Cupom e conclui direto.
+ * (O botão/F8 "Cupom sem valor fiscal" da tela de venda saiu na 1.12.1: a escolha fica só aqui.)
  */
 const canChooseReceipt = () => nfceOn() && nonFiscalOn();
 
