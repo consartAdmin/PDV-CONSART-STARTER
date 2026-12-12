@@ -492,7 +492,10 @@ function statusChips() {
 
 function renderHeaderOnly() {
   const el = $('#status');
-  if (el) el.innerHTML = statusChips();
+  if (el) {
+    el.innerHTML = statusChips();
+    el.querySelectorAll('[data-act]').forEach((c) => c.addEventListener('click', () => action(c.dataset.act)));
+  }
   const fila = $('#fila');
   if (fila) fila.textContent = String(state.queue.length);
 }
