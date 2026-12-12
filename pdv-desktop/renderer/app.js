@@ -485,14 +485,17 @@ function shell(inner) {
 function statusChips() {
   const pending = state.queue.length;
   return `<span class="chip ${state.online ? 'ok' : 'off'}"><i></i>${state.online ? 'ERP online' : 'Sem internet'}</span>
-    <span class="chip ${state.config.printer ? 'ok' : 'warn'}">${icon('printer', 14)}${state.config.printer ? 'Impressora' : 'Sem impressora'}</span>
+    <span class="chip ${state.config.printer ? 'ok' : 'warn'}" data-act="print-settings" style="cursor:pointer" title="Ajustes de impressão">${icon('printer', 14)}${state.config.printer ? 'Impressora' : 'Sem impressora'}</span>
     <span class="chip ${nfceOn() ? 'ok' : 'warn'}" title="${nfceOn() ? 'As vendas saem com NFC-e (modelo 65)' : 'O ERP não está com a emissão de NFC-e ligada: as vendas saem com cupom não fiscal'}">${icon('cloud', 14)}${nfceOn() ? `NFC-e ativa${state.config.nfce?.issuer?.environment ? ` · ${state.config.nfce.issuer.environment === 'producao' ? 'Produção' : 'Homologação'}` : ''}` : 'NFC-e desligada'}</span>
     <span class="chip ${pending ? 'warn' : 'ok'}">${icon('cloud', 14)}${pending ? `${pending} venda(s) na fila` : `Sincronizado ${hhmm(state.lastSync)}`}</span>`;
 }
 
 function renderHeaderOnly() {
   const el = $('#status');
-  if (el) el.innerHTML = statusChips();
+  if (el) {
+    el.innerHTML = statusChips();
+    el.querySelectorAll('[data-act]').forEach((c) => c.addEventListener('click', () => action(c.dataset.act)));
+  }
   const fila = $('#fila');
   if (fila) fila.textContent = String(state.queue.length);
 }
@@ -831,7 +834,7 @@ async function flushParkedSync() {
 /* Comprovante de venda salva: sai sempre que a venda é salva (e pelo botão Reimprimir em Salvas) */
 async function printParked(p) {
   if (!p) return;
-  const res = await window.pdv.printHtml({ html: buildParkedReceiptHtml(p, state.config), printer: state.config.printer || null });
+  const res = await printDoc(buildParkedReceiptHtml(p, state.config));
   if (!res?.ok && res?.reason && res.reason !== 'cancelled') toast(`Não foi possível imprimir o comprovante: ${res.reason}`, 'err');
 }
 
@@ -1124,6 +1127,7 @@ function removeItem(i) {
 async function action(act) {
   switch (act) {
     case 'settings': return showSetup(false);
+    case 'print-settings': return showSetup(false, 'impressao');
     case 'logout': return logout();
     case 'customer': return showCustomer();
     case 'discount': return showDiscount();
@@ -1620,12 +1624,17 @@ async function concludeSale() {
   }
 }
 
+/** Imprime com a impressora e o papel dos Ajustes → Impressão deste caixa. */
+function printDoc(html, config = state.config) {
+  return window.pdv.printHtml({ html, printer: config.printer || null, paper: printSettings(config).paper });
+}
+
 async function printReceipt(record) {
   const authorized = record.nfce?.status === 'AUTORIZADA';
   const html = authorized
     ? buildDanfceHtml(record, record.nfce, state.config.nfce?.issuer || {}, state.config)
     : record.non_fiscal ? buildNonFiscalHtml(record, state.config) : buildReceiptHtml(record, state.config, nfceOn());
-  const res = await window.pdv.printHtml({ html, printer: state.config.printer || null });
+  const res = await printDoc(html);
   if (!res?.ok && res?.reason && res.reason !== 'cancelled') toast(`Não foi possível imprimir: ${res.reason}`, 'err');
 }
 
@@ -1645,7 +1654,7 @@ async function closeCash() {
   $('#cf').addEventListener('click', async () => {
     const res = await api('POST', `/api/pdv/caixa/${s.session.session_id}/fechar`, { counted, notes: $('#cn').value });
     if (!res.ok) { $('#merr').textContent = res.data?.message || 'Não foi possível fechar o caixa.'; return; }
-    await window.pdv.printHtml({ html: buildClosingHtml(res.data.data, counted, state.config), printer: state.config.printer || null });
+    await printDoc(buildClosingHtml(res.data.data, counted, state.config));
     state.session = null;
     await window.pdv.write('session', null);
     closeModal();
@@ -1659,7 +1668,7 @@ async function printClosing() {
   const s = state.summary;
   if (!s) return;
   const counted = Object.fromEntries(PAYMENT_METHODS.map((m) => [m.code, state.counted?.[m.code] ?? s.expected[m.code] ?? 0]));
-  await window.pdv.printHtml({ html: buildClosingHtml(s, counted, state.config), printer: state.config.printer || null });
+  await printDoc(buildClosingHtml(s, counted, state.config));
 }
 
 /* ── Login e configuração ──────────────────────────────────────────── */
@@ -1707,11 +1716,15 @@ function renderLogin() {
   });
 }
 
-async function showSetup(firstRun) {
+async function showSetup(firstRun, tab = 'caixa') {
   const printers = await window.pdv.printers().catch(() => []);
   const c = state.config;
+  const pr = printSettings(c);
+  const fontOpts = [[9, 'Bem pequena'], [10, 'Pequena'], [11, 'Normal'], [12, 'Grande'], [13, 'Maior'], [14, 'Bem grande']];
   openModal(`${modalHead(firstRun ? 'Configurar este caixa' : 'Ajustes do caixa', 'Fica salvo neste computador', !firstRun)}
+    <div class="tabs" id="stabs"><span data-tab="caixa">${icon('store', 16)} Caixa</span><span data-tab="impressao">${icon('printer', 16)} Impressão</span></div>
     <form class="fm" id="sf">
+     <div class="tabp" data-tabp="caixa">
       <label>Chave do PDV</label><div class="in"><input name="activationKey" value="${esc(c.activationKey || '')}" placeholder="pdv_..." autocomplete="off" spellcheck="false"></div>
       <span class="hint">${c.activationKey && c.companyCnpj ? `Ativado para ${esc(c.storeName || '')} (CNPJ ${esc(fmtCnpj(c.companyCnpj))})${c.keyLabel ? ` · ${esc(c.keyLabel)}` : ''}.` : 'Peça a chave à Consart. Ela traz os dados da empresa e o endereço do ERP.'}</span>
       <details ${c.apiUrl && !c.activationKey ? 'open' : ''}><summary class="hint" style="cursor:pointer">Sem chave: informar o endereço do ERP</summary>
@@ -1721,19 +1734,89 @@ async function showSetup(firstRun) {
       <label>Nome deste caixa</label><div class="in"><input name="terminal" value="${esc(c.terminal || 'CAIXA-01')}"></div>
       <label>Nome da loja (sai no cupom)</label><div class="in"><input name="storeName" value="${esc(c.storeName || '')}" placeholder="Vem da chave do PDV"></div>
       <label>CNPJ / endereço (sai no cupom)</label><div class="in"><input name="storeDoc" value="${esc(c.storeDoc || '')}"></div>
-      <label>Impressora do cupom</label><div class="in"><select name="printer"><option value="">Perguntar ao imprimir</option>${printers.map((p) => `<option ${p.name === c.printer ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+     </div>
+     <div class="tabp prt" data-tabp="impressao">
+      <div class="prf">
+        <label>Impressora do cupom</label><div class="in"><select name="printer"><option value="">Perguntar ao imprimir</option>${printers.map((p) => `<option ${p.name === c.printer ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+        <label>Largura do papel</label>
+        <div class="seg" id="ppaper">${[80, 58].map((w) => `<label class="${pr.paper === w ? 'on' : ''}"><input type="radio" name="print_paper" value="${w}" ${pr.paper === w ? 'checked' : ''}>${w} mm</label>`).join('')}</div>
+        <div class="two">
+          <div><label>Área de impressão</label><div class="in"><input name="print_width" type="number" step="0.5" min="30" max="80" value="${pr.width}"><span class="mut">mm</span></div></div>
+          <div><label>Margem esquerda</label><div class="in"><input name="print_marginLeft" type="number" step="0.5" min="0" max="20" value="${pr.marginLeft}"><span class="mut">mm</span></div></div>
+        </div>
+        <span class="hint">Papel 80 mm imprime 72 mm · papel 58 mm imprime 48 mm. Se cortar à direita, diminua a área.</span>
+        <div class="two">
+          <div><label>Tamanho da letra</label><div class="in"><select name="print_fontSize">${fontOpts.map(([v, l]) => `<option value="${v}" ${pr.fontSize === v ? 'selected' : ''}>${l} (${v})</option>`).join('')}</select></div></div>
+          <div><label>Espaço no final</label><div class="in"><input name="print_feed" type="number" step="1" min="0" max="40" value="${pr.feed}"><span class="mut">mm</span></div></div>
+        </div>
+        <span class="hint">Espaço no final: papel em branco antes do corte.</span>
+        <div class="prb"><span class="btn" id="ptest">${icon('printer', 16)} Imprimir teste</span><span class="btn" id="pdef">Voltar ao padrão</span></div>
+        <span class="hint" id="pmsg"></span>
+      </div>
+      <div class="prv"><div class="prvh">Prévia do cupom</div><div class="prvb"><iframe id="pframe" title="Prévia do cupom" sandbox=""></iframe></div><div class="prvf" id="pinfo"></div></div>
+     </div>
       <div class="err" id="serr"></div></form>
-    <div class="mf">${firstRun ? '' : '<div class="btn" data-close>Cancelar</div>'}<div class="sp"></div><button class="btn pri big" form="sf">Salvar</button></div>`, { width: 600, lock: firstRun });
+    <div class="mf">${firstRun ? '' : '<div class="btn" data-close>Cancelar</div>'}<div class="sp"></div><button class="btn pri big" form="sf">Salvar</button></div>`, { width: 820, lock: firstRun });
+
+  const showTab = (t) => {
+    $('#modal').querySelectorAll('[data-tab]').forEach((el) => el.classList.toggle('on', el.dataset.tab === t));
+    $('#modal').querySelectorAll('[data-tabp]').forEach((el) => { el.style.display = el.dataset.tabp === t ? '' : 'none'; });
+  };
+  $('#stabs').addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) showTab(t.dataset.tab); });
+  showTab(tab);
+
+  // Ajustes de impressão do formulário (ainda não salvos), para a prévia e o teste
+  const formPrint = () => {
+    const f = Object.fromEntries(new FormData($('#sf')).entries());
+    return {
+      printer: f.printer || '',
+      print: printSettings({ print: { paper: f.print_paper, width: f.print_width, marginLeft: f.print_marginLeft, fontSize: f.print_fontSize, feed: f.print_feed } }),
+    };
+  };
+  const refreshPreview = () => {
+    const fp = formPrint();
+    const cfg = { ...state.config, ...fp };
+    const fr = $('#pframe');
+    if (!fr) return;
+    const px = (mm) => Math.round((mm * 96) / 25.4);
+    fr.style.width = `${px(fp.print.paper)}px`;
+    fr.srcdoc = buildDanfceHtml(sampleReceiptSale(), sampleNfce(), { name: cfg.storeName || 'SUA LOJA', cnpj: cfg.companyCnpj || '', address: cfg.storeDoc || '' }, cfg)
+      .replace('</style>', `html{background:#fff} body{outline:1px dashed #ef4444; outline-offset:0}</style>`);
+    $('#pinfo').innerHTML = `Papel ${fp.print.paper} mm · impressão ${fp.print.width} mm${fp.print.marginLeft ? ` · margem ${fp.print.marginLeft} mm` : ''}<br><span class="mut">Linha vermelha = limite da área de impressão</span>`;
+    $('#modal').querySelectorAll('#ppaper label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  };
+  $('#ppaper').addEventListener('change', (e) => {
+    // Trocar o papel ajusta a área de impressão para o padrão daquele papel
+    $('#sf').print_width.value = PRINT_PAPERS[Number(e.target.value)].width;
+    refreshPreview();
+  });
+  $('#sf').addEventListener('input', refreshPreview);
+  $('#pdef').addEventListener('click', () => {
+    const f = $('#sf');
+    const paper = Number(formPrint().print.paper);
+    f.print_width.value = PRINT_PAPERS[paper].width; f.print_marginLeft.value = 0; f.print_fontSize.value = PRINT_DEFAULTS.fontSize; f.print_feed.value = PRINT_DEFAULTS.feed;
+    refreshPreview();
+  });
+  $('#ptest').addEventListener('click', async () => {
+    const cfg = { ...state.config, ...formPrint() };
+    $('#pmsg').textContent = 'Imprimindo teste…';
+    const r = await printDoc(buildPrintTestHtml(cfg), cfg).catch(() => ({ ok: false }));
+    $('#pmsg').textContent = r.ok ? 'Teste enviado. Confira se as bordas e a régua saíram inteiras.' : `Não imprimiu${r.reason ? ` (${r.reason})` : ''}. Confira a impressora.`;
+  });
+  refreshPreview();
+
   $('#sf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData($('#sf')).entries());
+    data.print = formPrint().print;
+    for (const k of Object.keys(data)) if (k.startsWith('print_')) delete data[k];
     data.activationKey = String(data.activationKey || '').trim();
     data.apiUrl = String(data.apiUrl || '').trim().replace(/\/+$/, '');
     data.terminal = String(data.terminal || '').trim().toUpperCase() || 'CAIXA-01';
     if (data.activationKey) {
       $('#serr').textContent = 'Ativando…';
       const r = await window.pdv.activate({ key: data.activationKey, fiscalUrl: state.config.fiscalUrl });
-      if (!r.ok) { $('#serr').textContent = r.status === 401 ? 'Chave inválida ou revogada.' : (r.data?.message || 'Não foi possível ativar.'); return; }
+      if (!r.ok) { showTab('caixa'); $('#serr').textContent = r.status === 401 ? 'Chave inválida ou revogada.' : (r.data?.message || 'Não foi possível ativar.'); return; }
       const activated = configFromActivation(r.data);
       if (!activated.apiUrl) { $('#serr').textContent = 'Chave válida, mas a empresa ainda não tem o endereço do ERP cadastrado na Consart.'; return; }
       // Nome da loja e CNPJ vêm da ativação, a menos que o operador tenha digitado outros
