@@ -12,7 +12,11 @@ function receiptEsc(s) {
 
 /* Ajustes de impressão (Ajustes → Impressão). Ficam em config.print neste computador. */
 const PRINT_PAPERS = { 80: { width: 72 }, 58: { width: 48 } };
-const PRINT_DEFAULTS = { paper: 80, width: 72, marginLeft: 0, fontSize: 11, feed: 4 };
+const PRINT_DEFAULTS = { paper: 80, width: 72, marginLeft: 0, fontSize: 11, feed: 4, font: 'sans', dark: 'forte' };
+/* Fontes do cupom. Courier New é fina demais em impressora térmica (sai clara e falhada). */
+const PRINT_FONTS = { sans: "Arial, 'Helvetica Neue', Helvetica, sans-serif", mono: "'Courier New', Courier, monospace" };
+/* Escurecer: peso da letra e um contorno de 0,25 px que engrossa o traço na térmica. */
+const PRINT_DARK = { normal: { weight: 400, stroke: 0 }, forte: { weight: 700, stroke: 0 }, maxima: { weight: 700, stroke: 0.25 } };
 
 function printSettings(config) {
   const p = { ...PRINT_DEFAULTS, ...((config && config.print) || {}) };
@@ -24,6 +28,8 @@ function printSettings(config) {
     marginLeft: num(p.marginLeft, 0, 20, 0),
     fontSize: num(p.fontSize, 8, 16, 11),
     feed: num(p.feed, 0, 40, 4),
+    font: PRINT_FONTS[p.font] ? p.font : 'sans',
+    dark: PRINT_DARK[p.dark] ? p.dark : 'forte',
   };
 }
 
@@ -31,16 +37,17 @@ function printSettings(config) {
    linhas longas (URL, chave, descrição) quebram dentro da largura em vez de sair do papel. */
 function receiptCss(config) {
   const p = printSettings(config);
+  const d = PRINT_DARK[p.dark];
   return `
   @page { size: ${p.paper}mm auto; margin: 0 }
-  * { box-sizing: border-box }
+  * { box-sizing: border-box; color: #000 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact }
   html { margin: 0; padding: 0 }
-  body { width: ${p.width}mm; margin: 0 0 0 ${p.marginLeft}mm; padding: 2mm 0 ${p.feed}mm; font-family: 'Courier New', monospace; font-size: ${p.fontSize}px; color: #000; overflow-wrap: anywhere; word-break: break-word }
+  body { width: ${p.width}mm; margin: 0 0 0 ${p.marginLeft}mm; padding: 2mm 0 ${p.feed}mm; font-family: ${PRINT_FONTS[p.font]}; font-size: ${p.fontSize}px; font-weight: ${d.weight}; ${d.stroke ? `-webkit-text-stroke: ${d.stroke}px #000;` : ''} -webkit-font-smoothing: none; text-rendering: geometricPrecision; overflow-wrap: anywhere; word-break: break-word }
   h1 { font-size: 1.27em; text-align: center; margin: 0 }
-  .c { text-align: center } .r { text-align: right; white-space: nowrap } .b { font-weight: bold }
-  hr { border: none; border-top: 1px dashed #000; margin: 6px 0 }
+  .c { text-align: center } .r { text-align: right; white-space: nowrap } .b { font-weight: ${d.weight > 400 ? 900 : 700} }
+  hr { border: none; border-top: ${d.weight > 400 ? 1.5 : 1}px dashed #000; margin: 6px 0 }
   table { width: 100%; border-collapse: collapse } td { vertical-align: top; padding: 1px 0 } td + td { padding-left: 1mm }
-  .big { font-size: 1.36em; font-weight: bold }
+  .big { font-size: 1.36em; font-weight: ${d.weight > 400 ? 900 : 700} }
   .sm { font-size: .86em } .key { font-size: .9em; letter-spacing: .2px }
 `;
 }
@@ -269,7 +276,7 @@ function buildPrintTestHtml(config) {
     if (mm < p.width) ticks.push(`<i style="left:${mm}mm;height:${big ? 3 : 1.6}mm"></i>${big && mm && mm < p.width - 3 ? `<em style="left:${mm}mm">${mm}</em>` : ''}`);
   }
   ticks.push(`<i style="right:0;height:4mm"></i>`);
-  const chars = Math.floor((p.width * 96) / 25.4 / (p.fontSize * 0.6));
+  const chars = Math.floor((p.width * 96) / 25.4 / (p.fontSize * (p.font === 'mono' ? 0.6 : 0.56)));
   const ruler = Array.from({ length: chars }, (_, i) => String((i + 1) % 10)).join('');
   const sample = sampleReceiptSale();
   return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}
@@ -287,6 +294,7 @@ function buildPrintTestHtml(config) {
         <tr><td>Área de impressão</td><td class="r">${p.width} mm</td></tr>
         <tr><td>Margem esquerda</td><td class="r">${p.marginLeft} mm</td></tr>
         <tr><td>Tamanho da letra</td><td class="r">${p.fontSize}</td></tr>
+        <tr><td>Fonte / escurecer</td><td class="r">${p.font === 'mono' ? 'Courier' : 'Arial'} · ${p.dark}</td></tr>
       </table>
     </div>
     <div class="rul">${ticks.join('')}</div>
