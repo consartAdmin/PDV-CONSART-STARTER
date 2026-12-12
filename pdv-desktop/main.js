@@ -4,13 +4,13 @@
 // ║ imprime o cupom.                                                     ║
 // ╚══════════════════════════════════════════════════════════════════════╝
 
-const { app, BrowserWindow, ipcMain, shell, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
 const DATA_DIR = () => path.join(app.getPath('userData'), 'dados');
-const STORE_FILES = new Set(['config', 'catalog', 'queue', 'session', 'history', 'users', 'favorites', 'parked']);
+const STORE_FILES = new Set(['config', 'catalog', 'queue', 'session', 'history', 'users', 'favorites', 'parked', 'parked-outbox']);
 
 function storePath(name) {
   if (!STORE_FILES.has(name)) throw new Error(`Arquivo inválido: ${name}`);
@@ -53,6 +53,10 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  // Sem o menu padrão do Electron: os atalhos dele (Ctrl+R recarrega e perde a venda em andamento,
+  // Ctrl+W fecha o caixa, Alt/F10 abrem o menu escondido) brigavam com os atalhos do PDV.
+  // Copiar/colar nos campos segue funcionando no Windows sem o menu.
+  Menu.setApplicationMenu(null);
   mainWindow.maximize();
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }

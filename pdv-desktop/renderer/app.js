@@ -1199,6 +1199,15 @@ document.addEventListener('keydown', (e) => {
     Delete: () => removeItem(state.selected),
     Escape: () => (state.results.length ? (state.results = [], render()) : confirmCancel()),
   };
+  // Del e Esc só valem na tela de venda e fora de campos de texto: não apagam item nem
+  // abrem "Cancelar venda" enquanto o caixa digita (contagem do caixa, busca de vendas…).
+  // Na busca de produto, Del com texto apaga o texto; com a busca vazia, remove o item.
+  if (e.key === 'Delete' || e.key === 'Escape') {
+    const field = e.target.closest?.('input, textarea, select');
+    if (state.view !== 'venda') return;
+    if (field && field.id !== 'scan') return;
+    if (e.key === 'Delete' && field?.value) return;
+  }
   if (state.view === 'venda' && !e.target.closest('#scan') && /^[1-4]$/.test(e.key)) {
     e.preventDefault();
     return showPayment(PAYMENT_METHODS[Number(e.key) - 1].code);
@@ -1433,7 +1442,51 @@ function renderPayment() {
   m.querySelector('[data-print]').addEventListener('click', () => { p.print = !p.print; renderPayment(); });
   m.querySelector('[data-tofiscal]')?.addEventListener('click', () => { p.nonFiscal = false; renderPayment(); });
   $('#addpay')?.addEventListener('click', () => addPayment(entryValue));
-  $('#conclude')?.addEventListener('click', concludeSale);
+  $('#conclude')?.addEventListener('click', askReceiptType);
+  if (p.choice) renderReceiptChoice();
+}
+
+/*
+ * "Concluir venda": o caixa escolhe NFC-e ou Cupom (sem valor fiscal).
+ * Só pergunta quando as duas opções existem: NFC-e ligada no ERP e o ERP aceita venda sem valor fiscal.
+ * Venda aberta pelo F8 já é Cupom e conclui direto.
+ */
+const canChooseReceipt = () => nfceOn() && nonFiscalOn();
+
+function askReceiptType() {
+  const p = state.pay;
+  if (!p || state.concluding) return;
+  if (p.nonFiscal || !canChooseReceipt()) { concludeSale(); return; }
+  p.choice = 'NFCE';
+  renderPayment();
+}
+
+function renderReceiptChoice() {
+  const p = state.pay;
+  const { t, change } = payState();
+  const methods = [...new Set(p.payments.map((x) => x.label))].join(' + ');
+  const cupom = p.choice === 'CUPOM';
+  $('#modal').insertAdjacentHTML('beforeend', `<div class="ov chov"><div class="md" style="width:620px">
+    <div class="mh"><div><b>Como emitir esta venda?</b><span>Total ${money(t.total)} · ${esc(methods)}${change > 0 ? ` · Troco ${money(change)}` : ''}</span></div><span class="cls" data-chback>${icon('x', 20)}</span></div>
+    <div class="chs">
+      <div class="chc nfe ${cupom ? '' : 'on'}" data-rc="NFCE"><kbd>1</kbd><div class="ic">${icon('receipt', 24)}</div><b>NFC-e</b><div class="s1">Nota fiscal do consumidor</div><div class="s2">Emite a NFC-e na SEFAZ e imprime o DANFE.</div><div class="ok">${icon('check', 20)}</div></div>
+      <div class="chc cup ${cupom ? 'on' : ''}" data-rc="CUPOM"><kbd>2</kbd><div class="ic">${icon('printer', 24)}</div><b>Cupom</b><div class="s1">Sem valor fiscal</div><div class="s2">Imprime o cupom simples, sem NFC-e. A venda vai para o ERP normalmente.</div><div class="ok">${icon('check', 20)}</div></div>
+    </div>
+    <div class="chn">${icon('user', 14)} Cliente na venda: <b>${esc(state.customer.name || 'Consumidor final')}</b>${state.customer.doc ? ` · CPF/CNPJ ${esc(state.customer.doc)}` : ''}<span class="sp"></span><span class="mut"><kbd>←</kbd> <kbd>→</kbd> escolhem</span></div>
+    <div class="mf"><div class="btn" data-chback>Voltar <kbd>Esc</kbd></div><div class="sp"></div>
+      <div class="btn pri big${cupom ? ' nfc' : ''}" id="chgo">${cupom ? `${icon('printer', 18, '#fff')} Concluir com cupom` : `${icon('check', 18, '#fff')} Emitir NFC-e`} <kbd>Enter</kbd></div></div></div></div>`);
+  const m = $('#modal');
+  m.querySelectorAll('[data-rc]').forEach((el) => el.addEventListener('click', () => { p.choice = el.dataset.rc; renderPayment(); }));
+  m.querySelectorAll('[data-chback]').forEach((el) => el.addEventListener('click', () => { p.choice = null; renderPayment(); }));
+  $('#chgo').addEventListener('click', confirmReceiptType);
+}
+
+function confirmReceiptType() {
+  const p = state.pay;
+  if (!p?.choice) return;
+  p.nonFiscal = p.choice === 'CUPOM';
+  p.choice = null;
+  concludeSale();
 }
 
 function keyEntry(k) {
@@ -1457,6 +1510,20 @@ function addPayment(value) {
 
 document.addEventListener('keydown', (e) => {
   if (!state.pay || !$('#modal').innerHTML) return;
+  if (state.pay.choice) {
+    // Janela "Como emitir esta venda?": 1 = NFC-e, 2 = Cupom, setas trocam, Enter conclui, Esc volta ao pagamento
+    e.preventDefault();
+    e.stopPropagation();
+    const pick = { 1: 'NFCE', 2: 'CUPOM' }[e.key];
+    if (pick) { state.pay.choice = pick; return renderPayment(); }
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.key)) {
+      state.pay.choice = state.pay.choice === 'NFCE' ? 'CUPOM' : 'NFCE';
+      return renderPayment();
+    }
+    if (e.key === 'Enter') return confirmReceiptType();
+    if (e.key === 'Escape') { state.pay.choice = null; return renderPayment(); }
+    return null;
+  }
   if (/^\d$/.test(e.key)) { e.preventDefault(); return keyEntry(e.key); }
   if (e.key === 'Backspace') { e.preventDefault(); return keyEntry('⌫'); }
   if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
@@ -1469,7 +1536,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter') {
     e.preventDefault();
-    if ($('#conclude')) return concludeSale();
+    if ($('#conclude')) return askReceiptType();
     return $('#addpay')?.click();
   }
   return null;
