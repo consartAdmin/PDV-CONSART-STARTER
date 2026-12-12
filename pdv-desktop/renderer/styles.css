@@ -211,3 +211,20 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 .chc.cup .ic{background:#fef3c7;color:#b45309}.chc.cup .s1{color:#b45309}.chc.cup .ok{color:#d97706}
 .chc.cup.on{border:2.5px solid #d97706;background:#fffbeb;box-shadow:0 0 0 4px rgba(217,119,6,.14)}.chc.cup.on .ic{background:#d97706;color:#fff}
 .chn{margin:0 22px 18px;font-size:12px;color:#475569;background:#f8fafc;border:1px solid var(--ln);border-radius:10px;padding:9px 12px;display:flex;gap:8px;align-items:center}
+/* Ajustes: abas Caixa / Impressão */
+.tabs{display:flex;gap:4px;padding:10px 22px 0;border-bottom:1px solid var(--ln)}
+.tabs span{display:flex;align-items:center;gap:7px;padding:9px 14px;font-size:13.5px;font-weight:600;color:#64748b;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer}
+.tabs span.on{color:var(--gd);border-bottom-color:var(--g)}
+.tabp{display:flex;flex-direction:column;gap:4px}
+.tabp.prt{flex-direction:row;gap:22px;align-items:flex-start}
+.prf{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0}
+.prf .in input,.prf .in select{flex:1;min-width:0;border:none;outline:none;font-size:14px;background:transparent}
+.two{display:flex;gap:12px}.two>div{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0}
+.seg{display:flex;gap:8px}.seg label{flex:1;margin:0;height:42px;border:1.5px solid #cbd5e1;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#475569;cursor:pointer}
+.seg label.on{border-color:var(--g);background:#f0fdf4;color:var(--gd)}.seg input{display:none}
+.prb{display:flex;gap:8px;margin-top:12px}
+.prv{width:340px;flex:none;display:flex;flex-direction:column;border:1px solid var(--ln);border-radius:12px;overflow:hidden;background:#f1f5f9;margin-top:10px}
+.prvh{font-size:12px;font-weight:700;color:#334155;padding:8px 12px;border-bottom:1px solid var(--ln);background:#fff}
+.prvb{height:430px;overflow:auto;display:flex;justify-content:center;padding:12px 0}
+.prvb iframe{height:820px;border:none;background:#fff;box-shadow:0 2px 8px rgba(2,6,23,.15);flex:none}
+.prvf{font-size:11.5px;color:#334155;padding:8px 12px;border-top:1px solid var(--ln);background:#fff;line-height:1.4}

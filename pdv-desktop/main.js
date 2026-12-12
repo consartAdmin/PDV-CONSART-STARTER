@@ -155,14 +155,15 @@ ipcMain.handle('auth:offline', (_e, { username, password }) => {
   return ok ? entry.user : null;
 });
 
-/* ── Impressão do cupom (80 mm) ────────────────────────────────────── */
+/* ── Impressão do cupom (80 ou 58 mm, Ajustes → Impressão) ────────────────────────────────────── */
 ipcMain.handle('printers:list', async () => {
   if (!mainWindow) return [];
   const list = await mainWindow.webContents.getPrintersAsync();
   return list.map((p) => ({ name: p.name, isDefault: p.isDefault }));
 });
 
-ipcMain.handle('print:html', async (_e, { html, printer }) => {
+ipcMain.handle('print:html', async (_e, { html, printer, paper }) => {
+  const paperMm = Number(paper) === 58 ? 58 : 80;
   const win = new BrowserWindow({ show: false, width: 320, height: 600, webPreferences: { sandbox: true } });
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
@@ -173,7 +174,7 @@ ipcMain.handle('print:html', async (_e, { html, printer }) => {
           deviceName: printer || undefined,
           printBackground: true,
           margins: { marginType: 'none' },
-          pageSize: { width: 80000, height: 297000 },
+          pageSize: { width: paperMm * 1000, height: 297000 },
         },
         (success, reason) => resolve({ ok: success, reason }),
       );
