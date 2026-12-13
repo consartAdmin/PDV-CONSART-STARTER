@@ -421,7 +421,8 @@ async function loadServerConfig() {
   if (!res.ok || !res.data?.data) return;
   const nfce = res.data.data.nfce || { enabled: false };
   const features = res.data.data.features || {};
-  state.config = { ...state.config, nfce, features };
+  const cancelMinutes = Number(res.data.data.cancel_minutes) || 30;
+  state.config = { ...state.config, nfce, features, cancel_minutes: cancelMinutes };
   await window.pdv.write('config', state.config);
 }
 
@@ -561,14 +562,18 @@ function viewProducts() {
     </tbody></table></div></div></main>`;
 }
 
+const historyList = () => state.history.filter((h) => !state.session || h.session_id === state.session.session_id);
+
 function viewHistory() {
-  const list = state.history.filter((h) => !state.session || h.session_id === state.session.session_id);
+  const list = historyList();
+  if (state.histSel != null && state.histSel >= list.length) state.histSel = list.length ? list.length - 1 : null;
   const pill = (h) => (h.status === 'SINCRONIZADA' ? '<span class="pill g">No ERP</span>' : h.status === 'ERRO' ? `<span class="pill r" title="${esc(h.error)}">Erro</span>` : '<span class="pill y">Na fila</span>');
   const nfcePill = (h) => {
-    if (h.non_fiscal) return '<span class="pill y" title="Concluída com cupom sem valor fiscal: não emite NFC-e">Sem valor fiscal</span>';
+    if (h.non_fiscal) return `${isCanceled(h) ? saleStatusPills(h) : `<span class="pill y" title="Concluída com cupom sem valor fiscal: não emite NFC-e">Sem valor fiscal</span>${saleStatusPills(h)}`}`;
+    if (isCanceled(h)) return saleStatusPills(h);
     if (!nfceOn()) return '';
     const st = h.nfce?.status;
-    if (st === 'AUTORIZADA') return `<span class="pill g" title="Chave ${esc(h.nfce.key)}">NFC-e ${esc(h.nfce.number)}</span>`;
+    if (st === 'AUTORIZADA') return `<span class="pill g" title="Chave ${esc(h.nfce.key)}">NFC-e ${esc(h.nfce.number)}</span>${saleStatusPills(h)}`;
     if (st === 'REJEITADA' || st === 'ERRO' || st === 'DENEGADA') return `<span class="pill r" title="${esc(h.nfce.message)}">NFC-e ${st === 'ERRO' ? 'com erro' : st.toLowerCase()}</span>`;
     if (h.status !== 'SINCRONIZADA') return '<span class="pill y">NFC-e após sincronizar</span>';
     return `<span class="pill y" title="${esc(h.nfce?.message || '')}">NFC-e pendente</span>`;
@@ -586,16 +591,16 @@ function viewHistory() {
   };
   const RETRANSMIT = ['REJEITADA', 'ERRO', 'DENEGADA', 'PROCESSANDO'];
   const nfceBtn = (h) => {
-    if (!nfceOn() || h.non_fiscal || h.status !== 'SINCRONIZADA' || h.nfce?.status === 'AUTORIZADA' || h.nfce?.status === 'CANCELADA') return '';
+    if (!nfceOn() || h.non_fiscal || isCanceled(h) || h.status !== 'SINCRONIZADA' || h.nfce?.status === 'AUTORIZADA' || h.nfce?.status === 'CANCELADA') return '';
     const again = RETRANSMIT.includes(h.nfce?.status) || h.nfce?.number != null;
     return `<span class="btn${again ? ' warn' : ''}" data-nfce="${esc(h.pdv_uuid)}">${icon('cloud', 14)} ${again ? 'Retransmitir' : 'Emitir NFC-e'}</span> `;
   };
-  return `<main class="fx"><div class="sec fill"><div class="sh"><b>Vendas</b><span class="sp"></span><div class="btn" data-act="sync">${icon('cloud', 16)} Sincronizar agora</div></div>
+  return `<main class="fx"><div class="sec fill"><div class="sh"><b>Vendas</b>${cancelOn() || returnsOn() ? '<span class="mut">↑ ↓ escolhe a venda · Enter abre as opções</span>' : ''}<span class="sp"></span><div class="btn" data-act="sync">${icon('cloud', 16)} Sincronizar agora</div></div>
     <div class="scroll"><table class="tbl"><thead><tr><th>Nº</th><th>Hora</th><th>Cliente</th><th>Itens</th><th>Pagamento</th><th class="r">Total</th><th>ERP</th><th>${nfceOn() ? 'NFC-e' : ''}</th><th></th></tr></thead><tbody>
-    ${list.map((h) => `<tr><td>${esc(h.number)}${h.sale_id ? ` <span class="mut">(#${esc(h.sale_id)})</span>` : ''}</td><td>${hhmm(h.sold_at)}</td><td>${esc(h.customer_doc || 'Consumidor final')}</td><td>${h.items.length}</td>
-      <td>${h.payments.map((p) => esc(p.label)).join(', ')}</td><td class="r"><b>${money(h.total)}</b></td><td>${pill(h)}${h.stock_status === 'PARCIAL' ? ' <span class="pill y" title="Parte dos itens sem lote com saldo">Estoque parcial</span>' : ''}${h.stock_status === 'HOMOLOGACAO' ? ' <span class="pill y" title="NFC-e em homologação: a venda não baixou estoque">Sem baixa de estoque</span>' : ''}</td>
-      <td>${nfcePill(h)}${nfceInfo(h)}</td>
-      <td class="r" style="white-space:nowrap">${nfceBtn(h)}<span class="btn" data-reprint="${esc(h.pdv_uuid)}">${icon('printer', 14)} Reimprimir</span></td></tr>`).join('') || '<tr><td colspan="9" class="mut">Nenhuma venda neste caixa.</td></tr>'}
+    ${list.map((h, i) => `<tr data-hrow="${i}" class="${state.histSel === i ? 'sel' : ''}"><td>${esc(h.number)}${h.sale_id ? ` <span class="mut">(#${esc(h.sale_id)})</span>` : ''}</td><td>${hhmm(h.sold_at)}</td><td>${esc(h.customer_doc || 'Consumidor final')}</td><td>${h.items.length}</td>
+      <td>${h.payments.map((p) => esc(p.label)).join(', ')}</td><td class="r"><b>${isCanceled(h) ? `<s class="mut">${money(h.total)}</s>` : money(h.total)}</b></td><td>${pill(h)}${h.stock_status === 'PARCIAL' ? ' <span class="pill y" title="Parte dos itens sem lote com saldo">Estoque parcial</span>' : ''}${h.stock_status === 'HOMOLOGACAO' ? ' <span class="pill y" title="NFC-e em homologação: a venda não baixou estoque">Sem baixa de estoque</span>' : ''}</td>
+      <td>${nfcePill(h)}${nfceInfo(h)}${cancelTimer(h)}</td>
+      <td class="r" style="white-space:nowrap">${nfceBtn(h)}${cancelOn() || returnsOn() ? saleActionButtons(h) : `<span class="btn" data-reprint="${esc(h.pdv_uuid)}">${icon('printer', 14)} Reimprimir</span>`}</td></tr>`).join('') || '<tr><td colspan="9" class="mut">Nenhuma venda neste caixa.</td></tr>'}
     </tbody></table></div></div></main>`;
 }
 
@@ -999,7 +1004,9 @@ function viewClosing() {
   }).join('');
   const totExp = round2(Object.values(s.expected).reduce((a, b) => a + b, 0));
   const totCnt = round2(PAYMENT_METHODS.reduce((a, m) => a + Number(counted[m.code] ?? s.expected[m.code] ?? 0), 0));
-  const movIcon = { SANGRIA: ['r', 'down'], SUPRIMENTO: ['g', 'up'] };
+  const movIcon = { SANGRIA: ['r', 'down'], SUPRIMENTO: ['g', 'up'], ESTORNO: ['r', 'down'], DEVOLUCAO: ['r', 'down'] };
+  const movLabel = { SANGRIA: 'Sangria', SUPRIMENTO: 'Suprimento', ESTORNO: 'Estorno de venda cancelada', DEVOLUCAO: 'Devolução ao cliente' };
+  const payLabel = Object.fromEntries(PAYMENT_METHODS.map((m) => [m.code, m.short]));
   return `<main class="fx">
     <div class="kpis"><div class="kp"><span>Vendas</span><b>${ind.sales}</b><small>${ind.canceled} cancelada(s)</small></div>
       <div class="kp"><span>Faturamento</span><b>${money(ind.total)}</b><small>${state.queue.length ? `<span style="color:#d97706">${state.queue.length} venda(s) ainda na fila</span>` : 'Tudo sincronizado'}</small></div>
@@ -1010,7 +1017,7 @@ function viewClosing() {
       <div class="cr tot"><span></span><span>Total</span><b>${money(totExp)}</b><b style="padding-left:12px">${money(totCnt)}</b><span class="df ${Math.abs(totCnt - totExp) < 0.005 ? 'okk' : 'neg'}">${money(totCnt - totExp)}</span></div></div></div>
     <div class="sec"><div class="sh"><b>Movimentos do caixa</b></div><div class="tlm">
       <div><i class="g">${icon('up', 14)}</i><span><b>Abertura</b> · fundo de troco</span><em>${hhmm(s.session.opened_at)}</em><b>${money(s.session.opening_amount)}</b></div>
-      ${s.movements.map((m) => `<div><i class="${movIcon[m.movement_type][0]}">${icon(movIcon[m.movement_type][1], 14)}</i><span><b>${m.movement_type === 'SANGRIA' ? 'Sangria' : 'Suprimento'}</b>${m.reason ? ` · ${esc(m.reason)}` : ''}</span><em>${hhmm(m.created_at)}</em><b>${m.movement_type === 'SANGRIA' ? '− ' : ''}${money(m.amount)}</b></div>`).join('')}
+      ${s.movements.map((m) => { const mi = movIcon[m.movement_type] || ['r', 'down']; return `<div><i class="${mi[0]}">${icon(mi[1], 14)}</i><span><b>${movLabel[m.movement_type] || esc(m.movement_type)}</b>${m.payment_method && m.movement_type !== 'SANGRIA' && m.movement_type !== 'SUPRIMENTO' ? ` (${esc(payLabel[m.payment_method] || m.payment_method)})` : ''}${m.reason ? ` · ${esc(m.reason)}` : ''}</span><em>${hhmm(m.created_at)}</em><b>${m.movement_type === 'SUPRIMENTO' ? '' : '− '}${money(m.amount)}</b></div>`; }).join('')}
       <div><i class="b">${icon('cash', 14)}</i><span><b>Vendas em dinheiro</b> (líquido de troco)</span><em></em><b>${money(ind.cash_sales_amount)}</b></div></div>
       <div class="tlsum"><span>Saldo esperado na gaveta</span><b>${money(s.expected.DINHEIRO)}</b></div></div></div>
     <div class="fxf"><div class="btn" data-nav="venda">Voltar à venda</div><div class="sp"></div>
@@ -1186,6 +1193,9 @@ document.addEventListener('keydown', (e) => {
   const modalOpen = Boolean($('#modal').innerHTML);
   if (modalOpen) {
     if (e.key === 'Escape' && !state.lockModal) { e.preventDefault(); closeModal(); }
+    // Janelas de resultado (cancelamento/devolução): Enter aperta o botão marcado com data-enter
+    const enterBtn = e.key === 'Enter' && $('#modal [data-enter]');
+    if (enterBtn && !e.target.closest?.('textarea')) { e.preventDefault(); enterBtn.click(); }
     return;
   }
   const keys = {
@@ -1212,6 +1222,9 @@ document.addEventListener('keydown', (e) => {
   if (state.view === 'venda' && !e.target.closest('#scan') && /^[1-4]$/.test(e.key)) {
     e.preventDefault();
     return showPayment(PAYMENT_METHODS[Number(e.key) - 1].code);
+  }
+  if (state.view === 'vendas' && ['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key) && !e.target.closest?.('input, textarea, select')) {
+    if (historyKey(e, historyList())) return;
   }
   if (state.view === 'venda' && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !state.results.length && state.cart.length) {
     e.preventDefault();

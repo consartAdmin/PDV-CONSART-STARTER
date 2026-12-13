@@ -25,8 +25,12 @@ import {
   emitSaleNfce,
   nfceView,
   getIssuerForReceipt,
+  cancelSale,
+  createReturn,
+  getReturnable,
   PAYMENT_METHODS,
   NFCE_NON_FISCAL,
+  NFCE_CANCEL_MINUTES,
 } from '../repositories/pdvStarter/pdvStarter.index.js';
 import { verifyCredentials } from '../repositories/pdv_logins/pdv_logins.index.js';
 import { signPdvToken } from '../middleware/requirePdvAuth.js';
@@ -80,7 +84,9 @@ export async function getConfig(req, res) {
       server_time: new Date().toISOString(),
       nfce: { enabled, issuer },
       // O caixa só mostra o botão "Cupom sem valor fiscal" quando o ERP anuncia este recurso
-      features: { non_fiscal: true, customers: true },
+      // cancel/returns: botões Cancelar e Devolução na tela Vendas do caixa (PDV 1.14.0+)
+      features: { non_fiscal: true, customers: true, cancel: true, returns: true },
+      cancel_minutes: NFCE_CANCEL_MINUTES,
     },
   });
 }
@@ -275,6 +281,42 @@ export async function postSaleNfce(req, res) {
     if (sale.nfce_status === NFCE_NON_FISCAL) return res.status(409).json({ success: false, message: 'Venda concluída com cupom sem valor fiscal: não emite NFC-e.' });
     const updated = await emitWithLimit(sale);
     return res.json({ success: true, nfce: nfceView(updated) });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// POST /api/pdv/vendas/:uuid/cancelar  { reason, restock } — cancela a venda (e a NFC-e na SEFAZ)
+export async function postCancelSale(req, res) {
+  try {
+    const data = await cancelSale(req.params.uuid, req.body ?? {}, req.pdvUser);
+    return res.json({ success: true, data: { ...data, nfce: nfceView(data.sale) } });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// GET /api/pdv/vendas/:uuid/devolucoes — itens que ainda podem voltar e devoluções feitas
+export async function getSaleReturns(req, res) {
+  try {
+    return res.json({ success: true, data: await getReturnable(req.params.uuid) });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// POST /api/pdv/vendas/:uuid/devolucoes  { return_uuid, items:[{item_number, quantity}], customer_name, customer_doc,
+//   reason, refund_method, restock, session_id, terminal, authorizer:{username,password} }
+export async function postSaleReturn(req, res) {
+  try {
+    const { ret, duplicated, busy } = await createReturn(req.params.uuid, req.body ?? {}, req.pdvUser);
+    const status = ret.status === 'CONCLUIDA' ? (duplicated ? 200 : 201) : ret.status === 'ERRO' ? 422 : 202;
+    return res.status(status).json({
+      success: ret.status === 'CONCLUIDA',
+      busy: Boolean(busy),
+      message: ret.status === 'ERRO' ? ret.message : ret.status === 'CONCLUIDA' ? null : (ret.message || 'SEFAZ processando a nota de devolução. Tente de novo em instantes.'),
+      data: ret,
+    });
   } catch (error) {
     return sendError(res, error);
   }

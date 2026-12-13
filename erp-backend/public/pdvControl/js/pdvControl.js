@@ -84,7 +84,8 @@ function renderCards() {
   $('#pc-k-saved').textContent = money(salvas.totals?.open_total);
   $('#pc-k-saved-sub').textContent = `${salvas.totals?.open_count || 0} conta(s) aberta(s)`;
   const canc = ocorr.occurrences.filter((o) => o.kind === 'CANCELADA').length;
-  $('#pc-k-occ').textContent = `${canc} · ${ocorr.occurrences.length - canc}`;
+  const devs = ocorr.occurrences.filter((o) => o.kind === 'DEVOLUCAO').length;
+  $('#pc-k-occ').textContent = `${canc} · ${devs} · ${ocorr.occurrences.length - canc - devs}`;
   $('#pc-k-occ-sub').textContent = money(ocorr.occurrences.reduce((s, o) => s + Number(o.total || 0), 0));
 }
 
@@ -250,18 +251,21 @@ function printHtml(title, body) {
 }
 
 /* ── Ocorrências ───────────────────────────────────────────────────── */
+const REFUND_LABEL = { DINHEIRO: 'dinheiro', PIX: 'Pix', DEBITO: 'débito', CREDITO: 'crédito', OUTROS: 'outros', VALE_TROCA: 'vale-troca' };
 function renderOcorrencias() {
   const { occurrences, by_operator: ops } = state.data.ocorr;
   $('#pc-tb-ocorrencias').innerHTML = occurrences.map((o) => `<tr>
     <td>${at(o.sold_at)}</td>
-    <td>${o.kind === 'CANCELADA' ? '<span class="pc-chip pc-chip--danger">Cancelada</span>' : '<span class="pc-chip pc-chip--wait">Sem valor fiscal</span>'}</td>
+    <td>${o.kind === 'CANCELADA' ? `<span class="pc-chip pc-chip--danger">Cancelada</span>${o.nfce_number ? `<span class="pc-sub">NFC-e ${esc(o.nfce_number)}${o.cancel_protocol ? ` · prot. ${esc(o.cancel_protocol)}` : ''}</span>` : ''}`
+      : o.kind === 'DEVOLUCAO' ? `<span class="pc-chip pc-chip--wait">Devolução</span><span class="pc-sub">${o.nfe_number ? `NF-e ${esc(o.nfe_number)}` : 'sem nota'} · ${esc(REFUND_LABEL[o.refund_method] || o.refund_method || '')}${o.credit_code ? ` ${esc(o.credit_code)}` : ''}</span>`
+      : '<span class="pc-chip pc-chip--wait">Sem valor fiscal</span>'}</td>
     <td>${esc(o.terminal || '')}${o.session_id ? `<span class="pc-sub">caixa nº ${o.session_id}</span>` : ''}</td><td>${esc(o.operator_name || '')}</td>
     <td>#${o.sale_id}</td><td>${esc(o.customer_name || 'Consumidor final')}${o.customer_doc ? `<span class="pc-sub">${fmtDoc(o.customer_doc)}</span>` : ''}</td>
     <td class="r">${o.items}</td><td class="r"><b>${money(o.total)}</b></td>
-    <td>${esc(o.cancel_reason || '')}${o.canceled_at ? `<span class="pc-sub">${at(o.canceled_at)}</span>` : ''}</td></tr>`).join('')
+    <td>${esc(o.cancel_reason || '')}${o.canceled_at ? `<span class="pc-sub">${at(o.canceled_at)}${o.canceled_by ? ` · ${esc(o.canceled_by)}` : ''}${o.authorized_by ? ` · autorizado por ${esc(o.authorized_by)}` : ''}</span>` : ''}${o.nfe_pdf_url ? `<span class="pc-sub"><a href="${esc(o.nfe_pdf_url)}" target="_blank" rel="noopener">DANFE da devolução</a></span>` : ''}</td></tr>`).join('')
     || '<tr><td colspan="9" class="pc-empty">Nenhuma ocorrência no período.</td></tr>';
-  $('#pc-tb-operadores').innerHTML = ops.map((o) => `<tr><td>${esc(o.operator_name)}</td><td class="r">${o.canceled}</td><td class="r">${o.non_fiscal}</td><td class="r">${money(o.canceled_total + o.non_fiscal_total)}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="pc-empty">—</td></tr>';
+  $('#pc-tb-operadores').innerHTML = ops.map((o) => `<tr><td>${esc(o.operator_name)}</td><td class="r">${o.canceled}</td><td class="r">${o.returns || 0}</td><td class="r">${o.non_fiscal}</td><td class="r">${money(o.canceled_total + o.non_fiscal_total + (o.returns_total || 0))}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="pc-empty">—</td></tr>';
 }
 
 /* ── Modal ─────────────────────────────────────────────────────────── */

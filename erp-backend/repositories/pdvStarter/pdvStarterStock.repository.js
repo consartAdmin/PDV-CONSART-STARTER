@@ -192,3 +192,105 @@ export async function recordHomologationMovements(client, sale, items) {
     }
   }
 }
+
+/* =========================================================================
+ * ↩️ Volta ao estoque (cancelamento da venda ou devolução de mercadoria)
+ * ========================================================================= */
+
+/** Lote que recebe o que voltou sem lote conhecido: o mais recente do produto (e da grade). */
+async function fallbackLot(client, productStockId, productGradeId = null) {
+  const { rows } = await client.query(
+    `SELECT l.lot_id, l.lot_code
+       FROM public."productsStockLots" l
+      WHERE l.product_stock_id = $1 AND COALESCE(l.is_active, TRUE) = TRUE AND l.deleted_at IS NULL
+        AND ($2::integer IS NULL OR l.product_grade_id = $2::integer)
+      ORDER BY l.lot_id DESC
+      LIMIT 1`,
+    [productStockId, productGradeId || null],
+  );
+  return rows[0] || null;
+}
+
+async function addToLot(client, lotId, qty) {
+  await client.query(
+    `UPDATE public."productsStockLots" SET qty_on_hand = COALESCE(qty_on_hand, 0) + $2, updated_at = NOW() WHERE lot_id = $1`,
+    [lotId, qty],
+  );
+}
+
+/**
+ * Devolve ao estoque os itens informados (quantidade já em unidades de estoque × fator).
+ * No modo por lote volta para os mesmos lotes de onde a venda saiu (stock_details da venda);
+ * o que não tiver lote conhecido vai para o lote mais recente do produto.
+ *
+ * @param {object} ctx  { sale, label, originTable, originId, user_name }
+ */
+export async function returnStock(client, ctx, items) {
+  const options = { scopeType: 'GLOBAL', scopeId: 1 };
+  const mode = await productsStockManager.resolveProductsStockMode(options);
+  const saleDetails = Array.isArray(ctx.sale?.stock_details) ? ctx.sale.stock_details : [];
+  const details = [];
+
+  for (const saleItem of items) {
+    const factor = saleItem.unit_factor || 1;
+    const quantity = Math.round(Number(saleItem.quantity) * factor * 1000) / 1000;
+    if (!(quantity > 0)) continue;
+    const unit = factor === 1 ? (saleItem.unit || 'UN') : 'UN';
+    const stock = await loadStockRow(client, saleItem.product_code);
+    if (!stock?.product_stock_id) {
+      details.push({ product_code: saleItem.product_code, status: 'SEM_ESTOQUE_CADASTRADO' });
+      continue;
+    }
+    const previous = await currentQty(client, stock.product_stock_id);
+    let lotCodes = null;
+
+    if (mode.isSimple) {
+      await productsStockManager.adjust(stock.product_stock_id, quantity, { ...options, client });
+      details.push({ product_code: saleItem.product_code, status: 'OK', mode: 'SIMPLE', quantity });
+    } else {
+      const used = (saleDetails.find((d) => d.product_code === saleItem.product_code && (!saleItem.product_grade_id || !d.product_grade_id || d.product_grade_id === saleItem.product_grade_id))?.lots) || [];
+      const back = [];
+      let remaining = quantity;
+      for (const lot of used) {
+        if (remaining <= 0) break;
+        const put = Math.min(remaining, Number(lot.qty || 0));
+        if (put <= 0) continue;
+        await addToLot(client, lot.lot_id, put);
+        back.push({ lot_id: lot.lot_id, lot_code: lot.lot_code, qty: put });
+        remaining = Math.round((remaining - put) * 1000) / 1000;
+      }
+      if (remaining > 0) {
+        const lot = await fallbackLot(client, stock.product_stock_id, saleItem.product_grade_id);
+        if (lot) {
+          await addToLot(client, lot.lot_id, remaining);
+          back.push({ lot_id: lot.lot_id, lot_code: lot.lot_code, qty: remaining });
+          remaining = 0;
+        }
+      }
+      await productsStockManager.recalcStockFromLots(stock.product_stock_id, client, options);
+      lotCodes = back.map((b) => b.lot_code).filter(Boolean).join(',') || null;
+      details.push({ product_code: saleItem.product_code, status: remaining > 0 ? 'SEM_LOTE' : 'OK', mode: 'WITH_LOT', lots: back, missing: remaining });
+    }
+
+    const next = await currentQty(client, stock.product_stock_id);
+    await client.query(
+      `INSERT INTO public."productMovements" (
+         product_code, movement_type, origin_module, origin_table, origin_id,
+         quantity, previous_stock, new_stock, unit, lot_code, notes, metadata
+       ) VALUES ($1, 'ENTRADA', 'pdvStarter', $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)`,
+      [
+        saleItem.product_code, ctx.originTable, String(ctx.originId), quantity, previous, next, unit, lotCodes,
+        ctx.label,
+        JSON.stringify({
+          source: 'pdvStarter', kind: ctx.kind, sale_id: ctx.sale?.sale_id ?? null, pdv_uuid: ctx.sale?.pdv_uuid ?? null,
+          user_name: ctx.user_name || null,
+          ...(saleItem.grade_id ? { grade_id: saleItem.grade_id } : {}),
+          ...(saleItem.product_grade_id ? { product_grade_id: saleItem.product_grade_id } : {}),
+        }),
+      ],
+    );
+  }
+
+  const pending = details.some((d) => d.status !== 'OK');
+  return { status: pending ? 'PARCIAL' : 'OK', details };
+}
