@@ -8,6 +8,7 @@ import {
   TB_CASH_SESSIONS,
   TB_CASH_MOVEMENTS,
   CASH_MOVEMENT_TYPES,
+  REFUND_MOVEMENT_TYPES,
   PAYMENT_METHODS,
   NFCE_NON_FISCAL,
 } from './pdvStarter.constants.js';
@@ -72,6 +73,23 @@ export async function addMovement(sessionId, { type, amount, reason, user }) {
   return rows[0];
 }
 
+/**
+ * Saída do caixa gravada pelo ERP (estorno de venda cancelada ou devolução ao cliente).
+ * Entra no fechamento como saída da forma de pagamento informada.
+ */
+export async function insertRefundMovement(db, { sessionId, type, method, amount, reason, user, saleId = null, returnId = null }) {
+  const value = toMoney(amount);
+  if (!sessionId || !(value > 0) || !REFUND_MOVEMENT_TYPES.has(type)) return null;
+  const pm = PAYMENT_METHODS.some((m) => m.code === method) ? method : 'OUTROS';
+  const { rows } = await db.query(
+    `INSERT INTO ${TB_CASH_MOVEMENTS} (session_id, movement_type, amount, reason, operator_id, operator_name, payment_method, sale_id, return_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    [sessionId, type, value, cleanText(reason, 500), user?.pdv_user_id ?? null, user?.full_name ?? null, pm,
+      saleId != null ? String(saleId) : null, returnId],
+  );
+  return rows[0];
+}
+
 /** Resumo do caixa: esperado por forma de pagamento, movimentos e indicadores. */
 export async function getSummary(sessionId) {
   const session = await getSession(sessionId);
@@ -112,6 +130,18 @@ export async function getSummary(sessionId) {
     if (payments.some((p) => p.method === 'DINHEIRO')) cashSales += 1;
   }
 
+  const cashSalesAmount = byMethod.DINHEIRO;
+  // Estornos e devoluções saem da forma de pagamento em que o dinheiro voltou ao cliente
+  let estornos = 0;
+  let devolucoes = 0;
+  for (const m of movements) {
+    if (!REFUND_MOVEMENT_TYPES.has(m.movement_type)) continue;
+    const code = byMethod[m.payment_method] !== undefined ? m.payment_method : 'OUTROS';
+    byMethod[code] -= Number(m.amount || 0);
+    if (m.movement_type === 'ESTORNO') estornos += Number(m.amount || 0);
+    else devolucoes += Number(m.amount || 0);
+  }
+
   const sangrias = movements.filter((m) => m.movement_type === 'SANGRIA').reduce((s, m) => s + Number(m.amount), 0);
   const suprimentos = movements.filter((m) => m.movement_type === 'SUPRIMENTO').reduce((s, m) => s + Number(m.amount), 0);
 
@@ -130,9 +160,11 @@ export async function getSummary(sessionId) {
       ticket: count ? toMoney(total / count) : 0,
       nfce_authorized: nfceAuthorized,
       cash_sales: cashSales,
-      cash_sales_amount: toMoney(byMethod.DINHEIRO),
+      cash_sales_amount: toMoney(cashSalesAmount),
       sangrias: toMoney(sangrias),
       suprimentos: toMoney(suprimentos),
+      estornos: toMoney(estornos),
+      devolucoes: toMoney(devolucoes),
     },
     expected,
   };

@@ -29,8 +29,19 @@ app.use('/api/reports/pdv-sales', pdvSalesReportRoutes); // relatório de vendas
 | GET | `/vendas?session_id=&limit=` | Vendas da sessão |
 | GET | `/vendas/:uuid/nfce` | Situação da NFC-e (com QR Code) |
 | POST | `/vendas/:uuid/nfce` | Emite ou consulta de novo a NFC-e |
+| POST | `/vendas/:uuid/cancelar` | `{ reason, restock }` cancela a venda (NFC-e na SEFAZ até 30 min) |
+| GET | `/vendas/:uuid/devolucoes` | Itens que ainda podem voltar e devoluções feitas |
+| POST | `/vendas/:uuid/devolucoes` | Devolução (NF-e de devolução), idempotente por `return_uuid` |
 
 Todas, menos `auth/login`, `health` e `/r/:código`, exigem o token (`middleware/requirePdvAuth.js`).
+
+### Cancelar NFC-e e Devolução (PDV 1.14.0)
+
+O ERP anuncia `features.cancel` e `features.returns` (e `cancel_minutes`) em `GET /config`; sem isso o caixa não mostra os botões.
+
+- **Cancelar** (`POST /vendas/:uuid/cancelar`): com NFC-e autorizada, envia o evento de cancelamento pela api-consart-fiscal (`POST /v1/nfce/:chave/cancel`, motivo de 15 a 255 caracteres) e só aceita até 30 minutos da autorização. Venda sem valor fiscal ou com NFC-e nunca autorizada cancela só no ERP. A venda fica `status = CANCELADA` (sai do fechamento), os itens voltam ao estoque (`productMovements` ENTRADA; homologação não mexe) e, se o caixa da venda já foi fechado, o estorno sai do caixa aberto (`pdvCashMovements` ESTORNO com `payment_method`).
+- **Devolução** (`POST /vendas/:uuid/devolucoes`): `{ return_uuid, items: [{ item_number, quantity }], customer_name, customer_doc, reason, refund_method: DINHEIRO|PIX|DEBITO|CREDITO|OUTROS|VALE_TROCA, restock, session_id, terminal, authorizer: { username, password } }`. Operador comum precisa de usuário e senha de um `supervisor`/`admin`. Com NFC-e, emite NF-e modelo 55 de entrada (`operationType 0`, `purpose 4`, CFOP 1.202 ou 1.411 para ST, `referencedKeys` = chave da NFC-e) por `POST /v1/invoices`; só depois de autorizada o estoque volta e o valor sai do caixa (`pdvCashMovements` DEVOLUCAO). Vale-troca gera um código `VT-XXXXXX` e não sai do caixa. Tabela `pdvReturns`. Resposta 201 concluída, 202 SEFAZ processando (reenviar o mesmo `return_uuid`), 422 rejeitada.
+- Tela "Controle do PDV" do ERP: aba "Cancelamentos, devoluções e sem valor fiscal".
 
 ### Cupom sem valor fiscal (PDV 1.9.0)
 
@@ -84,7 +95,8 @@ manda o link para o ERP padrão).
 
 - `public.pdv_logins` — usuários do PDV (tela `/pdv_logins` no ERP)
 - `public."pdvCashSessions"` — aberturas/fechamentos de caixa
-- `public."pdvCashMovements"` — sangrias e suprimentos
+- `public."pdvCashMovements"` — sangrias, suprimentos, estornos e devoluções (`payment_method`)
+- `public."pdvReturns"` — devoluções de mercadoria (NF-e de devolução)
 - `public."pdvSales"` / `public."pdvSalesItems"` — vendas e itens
 
 Dados fiscais vêm de `productsFiscalV2 → fiscalClassificationV2 → fiscalProfileV2` (os mesmos da NF-e).

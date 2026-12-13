@@ -101,7 +101,7 @@ async function loadRetainedStByProductCode(codes) {
  * ========================================================================= */
 
 /** Desconto da venda (fora dos itens) rateado pelos itens, sem perder centavos. */
-function itemDiscounts(sale, items) {
+export function itemDiscounts(sale, items) {
   const own = items.map((it) => toMoney(it.discount));
   const saleLevel = toMoney(Number(sale.discount || 0) - own.reduce((s, v) => s + v, 0));
   if (saleLevel <= 0) return own;
@@ -258,6 +258,89 @@ export async function buildNfcePayload(sale, items) {
 }
 
 /* =========================================================================
+ * ↩️ NF-e de devolução (modelo 55, entrada, finalidade 4) referenciando a NFC-e
+ * ========================================================================= */
+
+// Devolução de venda dentro do estado: 1.202 (tributada) e 1.411 (mercadoria com ICMS-ST)
+const ST_CODES = new Set(['10', '30', '60', '70', '201', '202', '203', '500']);
+
+/**
+ * Corpo do POST /v1/invoices da NF-e de devolução.
+ * @param {object} sale      venda (pdvSales)
+ * @param {Array}  items     itens devolvidos: { ...item da venda, quantity (devolvida), discount (rateado) }
+ * @param {object} customer  { name, doc }
+ * @param {object} info      { reason, returnUuid }
+ */
+export async function buildReturnNfePayload(sale, items, customer, info) {
+  const codes = [...new Set(items.map((it) => String(it.product_code).trim()))];
+  const fiscalMap = await loadFiscalByProductCode(codes);
+  const missing = [];
+
+  const apiItems = items.map((it) => {
+    const code = String(it.product_code).trim();
+    const fiscal = fiscalMap[code];
+    const ncm = digits(fiscal?.ncm_code);
+    if (!fiscal?.products_fiscal_id || ncm.length !== 8 || !fiscal.icms_cst || !fiscal.pis_cst || !fiscal.cofins_cst || !buildIbsCbs(fiscal, 0)) {
+      missing.push(code);
+      return null;
+    }
+    const quantity = Number(it.quantity);
+    const unitPrice = Number(it.unit_price);
+    const discount = toMoney(it.discount);
+    const netValue = toMoney(quantity * unitPrice - discount);
+    const ean = digits(it.barcode);
+    const cest = digits(fiscal.cest_code);
+    const icmsCode = String(fiscal.icms_cst ?? '').trim();
+    const icms = buildIcms(fiscal, it, netValue, null);
+    return {
+      code,
+      ...([8, 12, 13, 14].includes(ean.length) ? { ean } : {}),
+      description: [it.description || code, it.grade_name].filter(Boolean).join(' - ').replace(/\s+/g, ' ').trim().slice(0, 120),
+      ncm,
+      ...(cest.length === 7 ? { cest } : {}),
+      cfop: ST_CODES.has(icmsCode.length === 3 ? icmsCode : icmsCode.padStart(2, '0')) ? '1411' : '1202',
+      unit: String(it.unit || 'UN').slice(0, 6),
+      quantity,
+      unitPrice,
+      ...(discount > 0 ? { discount } : {}),
+      origin: Number(fiscal.origin_code ?? 0) || 0,
+      icms,
+      pis: buildPisCofins(fiscal.pis_cst, fiscal.pis_rate, netValue),
+      cofins: buildPisCofins(fiscal.cofins_cst, fiscal.cofins_rate, netValue),
+      ibsCbs: buildIbsCbs(fiscal, netValue),
+    };
+  });
+
+  if (missing.length) {
+    throw pdvError(
+      `Produto(s) sem dados fiscais completos para a nota de devolução: ${missing.join(', ')}.`,
+      'NFE_FISCAL_DATA_MISSING', 422, { products: missing },
+    );
+  }
+
+  const doc = digits(customer.doc);
+  const nfceDate = sale.nfce_authorized_at || sale.nfce_issued_at || sale.sold_at;
+  const when = nfceDate ? new Date(nfceDate).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '';
+  return {
+    issuerCnpj: getIssuerCnpj(),
+    externalId: `PDV-DEV-${info.returnUuid}${info.attempt > 1 ? `-${info.attempt}` : ''}`,
+    operationNature: 'DEVOLUCAO DE VENDA',
+    operationType: 0,
+    purpose: 4,
+    finalConsumer: true,
+    presence: 1,
+    referencedKeys: [digits(sale.nfce_key)],
+    customer: {
+      ...(doc.length === 14 ? { cnpj: doc } : { cpf: doc }),
+      name: String(customer.name || '').trim().slice(0, 60),
+      stateRegistrationIndicator: 9,
+    },
+    items: apiItems,
+    additionalInfo: `Devolucao referente a NFC-e n ${sale.nfce_number} serie ${sale.nfce_series} de ${when}, chave ${digits(sale.nfce_key)}. Motivo: ${String(info.reason || '').slice(0, 300)}`,
+  };
+}
+
+/* =========================================================================
  * 📡 Emissão e consulta
  * ========================================================================= */
 
@@ -333,6 +416,8 @@ async function applyRecord(sale, record) {
 
 async function emitLocked(sale) {
   if (['AUTORIZADA', 'CANCELADA', NFCE_NON_FISCAL].includes(sale.nfce_status)) return sale;
+  // Venda cancelada no caixa (NFC-e nunca autorizada): não emite mais
+  if (sale.status === 'CANCELADA') return sale;
 
   await pool.query(`UPDATE ${TB_SALES} SET nfce_attempts = COALESCE(nfce_attempts, 0) + 1 WHERE sale_id = $1`, [sale.sale_id]);
 

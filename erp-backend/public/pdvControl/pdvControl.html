@@ -52,7 +52,7 @@
         <div class="pc-card"><span>Vendido no período</span><b id="pc-k-sold">—</b><small id="pc-k-sold-sub">&nbsp;</small></div>
         <div class="pc-card pc-card--warn"><span>Diferença nos fechamentos</span><b id="pc-k-diff">—</b><small id="pc-k-diff-sub">&nbsp;</small></div>
         <div class="pc-card pc-card--info"><span>Contas abertas (vendas salvas)</span><b id="pc-k-saved">—</b><small id="pc-k-saved-sub">&nbsp;</small></div>
-        <div class="pc-card pc-card--danger"><span>Cancelamentos · sem valor fiscal</span><b id="pc-k-occ">—</b><small id="pc-k-occ-sub">&nbsp;</small></div>
+        <div class="pc-card pc-card--danger"><span>Cancelamentos · devoluções · sem valor fiscal</span><b id="pc-k-occ">—</b><small id="pc-k-occ-sub">&nbsp;</small></div>
       </div>
     </div>
 
@@ -62,7 +62,7 @@
           <div class="btn-inline" role="tablist">
             <button class="btn btn-new btn-sm is-active" role="tab" aria-selected="true" data-tab="caixas" type="button">🧾 Caixas</button>
             <button class="btn btn-new btn-sm" role="tab" aria-selected="false" data-tab="salvas" type="button">📋 Vendas salvas</button>
-            <button class="btn btn-new btn-sm" role="tab" aria-selected="false" data-tab="ocorrencias" type="button">⚠️ Cancelamentos e sem valor fiscal</button>
+            <button class="btn btn-new btn-sm" role="tab" aria-selected="false" data-tab="ocorrencias" type="button">⚠️ Cancelamentos, devoluções e sem valor fiscal</button>
           </div>
           <div class="pc-tab-tools" data-tools="salvas" hidden>
             <div class="fields fields-h-6 fields-w-8 fields-font-3">
@@ -85,6 +85,7 @@
               <select id="pc-occ-type">
                 <option value="TODOS">Todos</option>
                 <option value="CANCELADA">Cancelamentos</option>
+                <option value="DEVOLUCAO">Devoluções</option>
                 <option value="SEM_VALOR_FISCAL">Sem valor fiscal</option>
               </select>
             </div>
@@ -140,7 +141,7 @@
           <div class="pc-side">
             <h3>Por operador</h3>
             <table class="table table-zebra">
-              <thead><tr><th>Operador</th><th class="r">Cancel.</th><th class="r">Sem fiscal</th><th class="r">Valor</th></tr></thead>
+              <thead><tr><th>Operador</th><th class="r">Cancel.</th><th class="r">Devol.</th><th class="r">Sem fiscal</th><th class="r">Valor</th></tr></thead>
               <tbody id="pc-tb-operadores"></tbody>
             </table>
           </div>

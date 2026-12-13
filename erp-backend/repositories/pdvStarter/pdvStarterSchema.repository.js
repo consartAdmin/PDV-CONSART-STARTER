@@ -10,6 +10,7 @@ import {
   TB_SALES_ITEMS,
   TB_CASH_SESSIONS,
   TB_CASH_MOVEMENTS,
+  TB_RETURNS,
 } from './pdvStarter.constants.js';
 
 const SALES_COLUMNS = [
@@ -44,6 +45,11 @@ const SALES_COLUMNS = [
   ['stock_details', 'JSONB'],
   ['canceled_at', 'TIMESTAMP WITHOUT TIME ZONE'],
   ['cancel_reason', 'TEXT'],
+  // Cancelamento da NFC-e (evento na SEFAZ) e devoluções
+  ['cancel_protocol', 'TEXT'],
+  ['canceled_by', 'VARCHAR(120)'],
+  ['cancel_details', 'JSONB'],
+  ['returned_total', 'NUMERIC(14,2)'],
   // NFC-e emitida pela api-consart-fiscal
   ['nfce_series', 'TEXT'],
   ['nfce_message', 'TEXT'],
@@ -138,6 +144,48 @@ export async function ensureSchema() {
       created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
     )
   `);
+  // Estorno/devolução: de qual forma de pagamento o valor sai e de qual venda/devolução veio
+  await addColumns(TB_CASH_MOVEMENTS, [
+    ['payment_method', 'VARCHAR(12)'],
+    ['sale_id', 'TEXT'],
+    ['return_id', 'INTEGER'],
+  ]);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ${TB_RETURNS} (
+      return_id SERIAL PRIMARY KEY,
+      return_uuid VARCHAR(64) NOT NULL UNIQUE,
+      sale_id TEXT NOT NULL,
+      sale_uuid VARCHAR(64),
+      session_id INTEGER,
+      terminal VARCHAR(40),
+      operator_id INTEGER,
+      operator_name VARCHAR(120),
+      authorized_by VARCHAR(120),
+      customer_name VARCHAR(200),
+      customer_doc VARCHAR(20),
+      reason TEXT,
+      refund_method VARCHAR(12),
+      restock BOOLEAN DEFAULT TRUE,
+      items JSONB,
+      total NUMERIC(14,2),
+      status VARCHAR(20) DEFAULT 'PROCESSANDO',
+      message TEXT,
+      nfe_key TEXT,
+      nfe_number TEXT,
+      nfe_series TEXT,
+      nfe_protocol TEXT,
+      nfe_environment VARCHAR(20),
+      nfe_pdf_url TEXT,
+      nfe_attempts INTEGER DEFAULT 0,
+      stock_status VARCHAR(20),
+      stock_details JSONB,
+      credit_code VARCHAR(20),
+      created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+      finished_at TIMESTAMP WITHOUT TIME ZONE
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_pdvreturns_sale ON ${TB_RETURNS} (sale_id)`);
 }
 
 /*

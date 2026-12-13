@@ -181,7 +181,8 @@ function buildNonFiscalHtml(sale, config) {
 function buildClosingHtml(summary, counted, config) {
   const rows = Object.keys(summary.expected).map((k) => `
     <tr><td>${receiptEsc(k)}</td><td class="r">${receiptMoney(summary.expected[k])}</td><td class="r">${receiptMoney(counted[k])}</td></tr>`).join('');
-  const mov = summary.movements.map((m) => `<tr><td>${receiptEsc(m.movement_type)}</td><td class="r">${receiptMoney(m.amount)}</td></tr>`).join('');
+  const MOV = { SANGRIA: 'Sangria', SUPRIMENTO: 'Suprimento', ESTORNO: 'Estorno (cancelada)', DEVOLUCAO: 'Devolução' };
+  const mov = summary.movements.map((m) => `<tr><td>${receiptEsc(MOV[m.movement_type] || m.movement_type)}${m.payment_method && MOV[m.movement_type] && !['SANGRIA', 'SUPRIMENTO'].includes(m.movement_type) ? ` ${receiptEsc(PAY_LABEL[m.payment_method] || m.payment_method)}` : ''}</td><td class="r">${m.movement_type === 'SUPRIMENTO' ? '' : '-'}${receiptMoney(m.amount)}</td></tr>`).join('');
   const s = summary.session;
   return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}</style></head><body>
     <h1>FECHAMENTO DE CAIXA</h1>
@@ -332,4 +333,77 @@ function sampleNfce() {
     url_chave: 'https://hportalsped.fazenda.mg.gov.br/portalnfce', key: '31261210751962000136650010000000051636448705',
     qr_svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff" stroke="#000" stroke-width=".3"/><path d="M1 1h3v3H1zM6 1h3v3H6zM1 6h3v3H1zM5 5h1v1H5zM7 6h2v1H7zM6 8h1v1H6z" fill="#000"/></svg>',
   };
+}
+
+/* ── Cancelamento e devolução (80/58 mm) ─────────────────────────────── */
+const REFUND_PRINT = { DINHEIRO: 'Dinheiro', PIX: 'PIX', DEBITO: 'Estorno cartão de débito', CREDITO: 'Estorno cartão de crédito', OUTROS: 'Outros', VALE_TROCA: 'Vale-troca' };
+
+function receiptHeader(config) {
+  const issuer = (config.nfce && config.nfce.issuer) || {};
+  return `<h1>${receiptEsc(issuer.name || config.storeName || '')}</h1>
+    <div class="c sm">${issuer.cnpj ? `CNPJ ${receiptEsc(formatDoc(issuer.cnpj))}` : receiptEsc(config.storeDoc || '')}</div>`;
+}
+
+/** Comprovante de cancelamento da NFC-e (ou da venda sem valor fiscal). */
+function buildCancelHtml(sale, config) {
+  const c = sale.cancel || {};
+  const n = sale.nfce || {};
+  const fiscal = Boolean(c.fiscal && n.key);
+  const homolog = fiscal && n.environment !== 'producao';
+  const pays = (sale.payments || []).map((p) => `<tr><td>${receiptEsc(PAY_LABEL[p.method] || p.label || p.method)}</td><td class="r">${receiptMoney(p.amount)}</td></tr>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}</style></head><body>
+    ${receiptHeader(config)}<hr>
+    <div class="c big">${fiscal ? 'CANCELAMENTO DE NFC-e' : 'VENDA CANCELADA'}</div>
+    ${homolog ? '<div class="c b">EMITIDA EM AMBIENTE DE HOMOLOGAÇÃO – SEM VALOR FISCAL</div>' : ''}
+    ${!fiscal ? '<div class="c sm">Não é documento fiscal</div>' : ''}<hr>
+    <table>
+      ${fiscal ? `<tr><td>NFC-e nº</td><td class="r">${receiptEsc(String(n.number).padStart(9, '0'))} Série ${receiptEsc(String(n.series ?? '').padStart(3, '0'))}</td></tr>` : ''}
+      <tr><td>Venda</td><td class="r">${receiptEsc(sale.number)}</td></tr>
+      <tr><td>Vendida em</td><td class="r">${new Date(sale.sold_at).toLocaleString('pt-BR')}</td></tr>
+      <tr><td>Cancelada em</td><td class="r">${new Date(c.at || Date.now()).toLocaleString('pt-BR')}</td></tr>
+      ${c.protocol ? `<tr><td>Protocolo</td><td class="r">${receiptEsc(c.protocol)}</td></tr>` : ''}
+      <tr><td class="b">Valor estornado</td><td class="r b">R$ ${receiptMoney(sale.total)}</td></tr>
+    </table>
+    <table>${pays}</table><hr>
+    <div>Motivo: ${receiptEsc(c.reason || '')}</div>
+    ${c.restock === false ? '<div class="sm">Itens NÃO voltaram ao estoque.</div>' : ''}
+    ${fiscal ? `<hr><div class="c key">${receiptEsc(formatKey(n.key))}</div>` : ''}<hr>
+    <table><tr><td>${receiptEsc(config.terminal || '')}</td><td class="r">Operador: ${receiptEsc(c.by || sale.operator_name || '')}</td></tr></table>
+    <div class="c sm" style="margin-top:4px">Consart Starter · Consart ERP</div>
+  </body></html>`;
+}
+
+/** Comprovante de devolução de mercadoria (com assinatura do cliente). */
+function buildReturnHtml(sale, ret, config) {
+  const nfe = ret.nfe || null;
+  const homolog = nfe && nfe.environment !== 'producao';
+  const lines = (ret.items || []).map((it) => `
+    <tr><td colspan="2">${receiptEsc(it.product_code)} ${receiptEsc(it.description || '')}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
+    <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit || 'UN')} x ${receiptMoney(it.unit_price)}</td><td class="r">${receiptMoney(it.total)}</td></tr>`).join('');
+  const doc = String(ret.customer_doc || '').replace(/\D/g, '');
+  const n = sale.nfce || {};
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}
+    .box { border: 1.5px solid #000; padding: 4px 0; margin: 6px 0; text-align: center } .box b { display: block; font-size: 1.27em }</style></head><body>
+    ${receiptHeader(config)}<hr>
+    <div class="c big">DEVOLUÇÃO DE MERCADORIA</div>
+    ${homolog ? '<div class="c b">EMITIDA EM AMBIENTE DE HOMOLOGAÇÃO – SEM VALOR FISCAL</div>' : ''}
+    ${!nfe ? '<div class="c sm">Não é documento fiscal</div>' : ''}<hr>
+    <table>
+      ${nfe ? `<tr><td>NF-e devolução</td><td class="r">nº ${receiptEsc(String(nfe.number).padStart(6, '0'))} Série ${receiptEsc(String(nfe.series ?? '').padStart(3, '0'))}</td></tr>` : ''}
+      ${n.number && !sale.non_fiscal ? `<tr><td>Ref. NFC-e</td><td class="r">${receiptEsc(String(n.number).padStart(9, '0'))}</td></tr>` : ''}
+      <tr><td>Venda</td><td class="r">${receiptEsc(sale.number)} · ${new Date(sale.sold_at).toLocaleDateString('pt-BR')}</td></tr>
+      <tr><td>Data</td><td class="r">${new Date(ret.finished_at || ret.created_at || Date.now()).toLocaleString('pt-BR')}</td></tr>
+    </table>
+    ${ret.customer_name || doc ? `<div>Cliente: ${receiptEsc(ret.customer_name || '')}${doc ? `<br>${doc.length === 14 ? 'CNPJ' : 'CPF'} ${receiptEsc(formatDoc(doc))}` : ''}</div>` : ''}<hr>
+    <table>${lines}</table><hr>
+    <table><tr><td class="big">DEVOLVIDO R$</td><td class="r big">${receiptMoney(ret.total)}</td></tr>
+      <tr><td>Forma</td><td class="r">${receiptEsc(REFUND_PRINT[ret.refund_method] || ret.refund_method)}</td></tr></table>
+    ${ret.refund_method === 'VALE_TROCA' && ret.credit_code ? `<div class="box"><b>VALE-TROCA ${receiptEsc(ret.credit_code)}</b><span>R$ ${receiptMoney(ret.total)} para a próxima compra</span></div>` : ''}<hr>
+    <div>Motivo: ${receiptEsc(ret.reason || '')}</div>
+    ${ret.authorized_by ? `<div class="sm">Autorizado por: ${receiptEsc(ret.authorized_by)}</div>` : ''}
+    ${nfe && nfe.key ? `<hr><div class="c sm">Chave da NF-e</div><div class="c key">${receiptEsc(formatKey(nfe.key))}</div>` : ''}<hr>
+    <div class="c" style="font-weight:normal">Recebi os valores acima.<br><br><br>______________________________<br>Assinatura do cliente</div><hr>
+    <table><tr><td>${receiptEsc(config.terminal || '')}</td><td class="r">Operador: ${receiptEsc(ret.operator_name || '')}</td></tr></table>
+    <div class="c sm" style="margin-top:4px">Consart Starter · Consart ERP</div>
+  </body></html>`;
 }

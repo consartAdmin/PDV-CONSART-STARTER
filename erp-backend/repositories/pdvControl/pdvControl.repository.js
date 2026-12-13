@@ -11,6 +11,7 @@ import {
   TB_CASH_MOVEMENTS,
   TB_SAVED_SALES,
   TB_SAVED_RECEIPTS,
+  TB_RETURNS,
   NFCE_NON_FISCAL,
 } from '../pdvStarter/pdvStarter.constants.js';
 import { getSummary } from '../pdvStarter/pdvStarterCash.repository.js';
@@ -134,34 +135,72 @@ export async function savedSaleDetail(parkedId) {
   return { sale, receipts: receipts.map(({ payload, ...r }) => ({ ...r, saved_at: payload?.saved_at || null })) };
 }
 
-/* ── Cancelamentos e cupons sem valor fiscal ─────────────────────── */
-export async function listOccurrences({ from, to, type, terminal, limit } = {}) {
-  const params = [NFCE_NON_FISCAL];
-  const where = [];
-  const t = String(type || 'TODOS').toUpperCase();
-  if (t === 'CANCELADA') where.push(`s.status = 'CANCELADA'`);
-  else if (t === 'SEM_VALOR_FISCAL') where.push(`s.nfce_status = $1 AND COALESCE(s.status, '') <> 'CANCELADA'`);
-  else where.push(`(s.status = 'CANCELADA' OR s.nfce_status = $1)`);
-  range('COALESCE(s.sold_at, s.created_at)', { from, to }, params, where);
-  if (terminal) { params.push(String(terminal).trim()); where.push(`s.terminal = $${params.length}`); }
+/* ── Cancelamentos, devoluções e sem valor fiscal ────────────────── */
+async function listReturns({ from, to, terminal, limit }) {
+  const params = [];
+  const where = [`r.status = 'CONCLUIDA'`];
+  range('r.created_at', { from, to }, params, where);
+  if (terminal) { params.push(String(terminal).trim()); where.push(`r.terminal = $${params.length}`); }
   params.push(lim(limit, 300));
-  const { rows } = await pool.query(
-    `SELECT s.sale_id, s.pdv_uuid, COALESCE(s.sold_at, s.created_at) AS sold_at, s.terminal, s.session_id, s.operator_name,
-            s.customer_name, s.customer_doc, s.total::float AS total, s.status, s.nfce_status, s.canceled_at, s.cancel_reason,
-            CASE WHEN s.status = 'CANCELADA' THEN 'CANCELADA' ELSE 'SEM_VALOR_FISCAL' END AS kind,
-            (SELECT COUNT(*)::int FROM ${TB_SALES_ITEMS} i WHERE i.sale_id = s.sale_id) AS items
-       FROM ${TB_SALES} s
-      WHERE ${where.join(' AND ')}
-      ORDER BY COALESCE(s.sold_at, s.created_at) DESC
-      LIMIT $${params.length}`,
-    params,
-  );
+  try {
+    const { rows } = await pool.query(
+      `SELECT r.return_id, r.sale_id, r.sale_uuid AS pdv_uuid, r.created_at AS sold_at, r.terminal, r.session_id, r.operator_name,
+              r.customer_name, r.customer_doc, r.total::float AS total, r.reason AS cancel_reason, r.finished_at AS canceled_at,
+              r.refund_method, r.authorized_by, r.credit_code, r.nfe_number, r.nfe_key, r.nfe_pdf_url,
+              'DEVOLUCAO' AS kind, jsonb_array_length(COALESCE(r.items, '[]'::jsonb))::int AS items
+         FROM ${TB_RETURNS} r
+        WHERE ${where.join(' AND ')}
+        ORDER BY r.created_at DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return rows;
+  } catch (error) {
+    if (error.code === '42P01') return []; // tabela ainda não criada (ERP sem o caixa 1.14)
+    throw error;
+  }
+}
+
+export async function listOccurrences({ from, to, type, terminal, limit } = {}) {
+  const t = String(type || 'TODOS').toUpperCase();
+  let rows = [];
+  if (t !== 'DEVOLUCAO') {
+    const params = [NFCE_NON_FISCAL];
+    const where = [];
+    if (t === 'CANCELADA') where.push(`s.status = 'CANCELADA'`);
+    else if (t === 'SEM_VALOR_FISCAL') where.push(`s.nfce_status = $1 AND COALESCE(s.status, '') <> 'CANCELADA'`);
+    else where.push(`(s.status = 'CANCELADA' OR s.nfce_status = $1)`);
+    range('COALESCE(s.sold_at, s.created_at)', { from, to }, params, where);
+    if (terminal) { params.push(String(terminal).trim()); where.push(`s.terminal = $${params.length}`); }
+    params.push(lim(limit, 300));
+    ({ rows } = await pool.query(
+      `SELECT s.sale_id, s.pdv_uuid, COALESCE(s.sold_at, s.created_at) AS sold_at, s.terminal, s.session_id, s.operator_name,
+              s.customer_name, s.customer_doc, s.total::float AS total, s.status, s.nfce_status, s.nfce_number, s.canceled_at, s.cancel_reason,
+              s.canceled_by, s.cancel_protocol,
+              CASE WHEN s.status = 'CANCELADA' THEN 'CANCELADA' ELSE 'SEM_VALOR_FISCAL' END AS kind,
+              (SELECT COUNT(*)::int FROM ${TB_SALES_ITEMS} i WHERE i.sale_id = s.sale_id) AS items
+         FROM ${TB_SALES} s
+        WHERE ${where.join(' AND ')}
+        ORDER BY COALESCE(s.sold_at, s.created_at) DESC
+        LIMIT $${params.length}`,
+      params,
+    ));
+  }
+  if (t === 'TODOS' || t === 'DEVOLUCAO') {
+    rows = [...rows, ...(await listReturns({ from, to, terminal, limit }))]
+      .sort((a, b) => new Date(b.sold_at) - new Date(a.sold_at));
+  }
   const byOperator = new Map();
   for (const r of rows) {
     const k = r.operator_name || '—';
-    const o = byOperator.get(k) || { operator_name: k, canceled: 0, canceled_total: 0, non_fiscal: 0, non_fiscal_total: 0 };
-    if (r.kind === 'CANCELADA') { o.canceled += 1; o.canceled_total += Number(r.total || 0); } else { o.non_fiscal += 1; o.non_fiscal_total += Number(r.total || 0); }
+    const o = byOperator.get(k) || { operator_name: k, canceled: 0, canceled_total: 0, non_fiscal: 0, non_fiscal_total: 0, returns: 0, returns_total: 0 };
+    if (r.kind === 'CANCELADA') { o.canceled += 1; o.canceled_total += Number(r.total || 0); }
+    else if (r.kind === 'DEVOLUCAO') { o.returns += 1; o.returns_total += Number(r.total || 0); }
+    else { o.non_fiscal += 1; o.non_fiscal_total += Number(r.total || 0); }
     byOperator.set(k, o);
   }
-  return { occurrences: rows, by_operator: [...byOperator.values()].sort((a, b) => (b.canceled + b.non_fiscal) - (a.canceled + a.non_fiscal)) };
+  return {
+    occurrences: rows,
+    by_operator: [...byOperator.values()].sort((a, b) => (b.canceled + b.non_fiscal + b.returns) - (a.canceled + a.non_fiscal + a.returns)),
+  };
 }

@@ -24,6 +24,9 @@ import {
   getSales,
   getSaleNfce,
   postSaleNfce,
+  postCancelSale,
+  getSaleReturns,
+  postSaleReturn,
 } from '../controllers/pdvStarterController.js';
 import { getSavedReceiptPage, postSavedReceiptConfirm } from '../controllers/pdvSavedReceiptPage.js';
 
@@ -86,5 +89,12 @@ router.get('/vendas/:uuid/nfce', getSaleNfce);
 
 // POST /api/pdv/vendas/:uuid/nfce — emite ou consulta de novo a NFC-e da venda
 router.post('/vendas/:uuid/nfce', postSaleNfce);
+
+// POST /api/pdv/vendas/:uuid/cancelar — cancela a venda (NFC-e na SEFAZ até 30 min)
+router.post('/vendas/:uuid/cancelar', postCancelSale);
+
+// GET/POST /api/pdv/vendas/:uuid/devolucoes — devolução de mercadoria (NF-e de devolução)
+router.get('/vendas/:uuid/devolucoes', getSaleReturns);
+router.post('/vendas/:uuid/devolucoes', postSaleReturn);
 
 export default router;
