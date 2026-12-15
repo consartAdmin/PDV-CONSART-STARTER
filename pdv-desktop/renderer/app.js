@@ -1321,23 +1321,116 @@ function showDiscount() {
 }
 
 function showCustomer() {
+  let picked = state.customer.id ? { ...state.customer } : null;
+  let found = [];
+  let hi = -1;
+  let seq = 0;
+  let timer;
+
   simpleForm({
     title: 'Cliente / CPF na nota',
-    sub: 'Deixe em branco para consumidor final',
-    fields: `<label>CPF ou CNPJ</label><div class="in"><input name="doc" value="${esc(state.customer.doc)}" placeholder="000.000.000-00"></div>
-      <label>Nome (opcional)</label><div class="in"><input name="name" value="${esc(state.customer.name)}"></div>`,
+    sub: 'Busque o cliente do ERP ou digite o CPF/CNPJ. Deixe em branco para consumidor final',
+    fields: `<label>Buscar cliente do ERP</label>
+      <div class="csr"><div class="in">${icon('search', 16, '#64748b')}<input id="cq" autocomplete="off" spellcheck="false" placeholder="Nome, CPF/CNPJ ou código do cliente"></div>
+      <div class="results" id="cres" hidden></div></div>
+      <div id="cpick"></div><div class="hint" id="chint"></div>
+      <label>CPF ou CNPJ</label><div class="in"><input name="doc" id="cdoc" value="${esc(state.customer.doc)}" placeholder="000.000.000-00"></div>
+      <label>Nome (opcional)</label><div class="in"><input name="name" id="cname" value="${esc(state.customer.name)}"></div>`,
     okLabel: 'Salvar',
     onOk: ({ doc, name }) => {
       const digits = String(doc || '').replace(/\D/g, '');
       if (digits && digits.length !== 11 && digits.length !== 14) return 'CPF deve ter 11 dígitos e CNPJ 14.';
       const nm = String(name || '').trim().toUpperCase();
       // Mantém o vínculo com o cliente do ERP enquanto o nome for o mesmo
-      state.customer = { ...(state.customer.id && state.customer.name === nm ? state.customer : {}), doc: digits ? String(doc).trim() : '', name: nm };
+      const base = picked && picked.name === nm ? picked : {};
+      state.customer = { ...base, doc: digits ? String(doc).trim() : '', name: nm };
       closeModal();
       render();
       return null;
     },
   });
+
+  const input = $('#cq');
+  const box = $('#cres');
+  const hint = (msg) => { $('#chint').innerHTML = msg || ''; };
+  const drawPick = () => {
+    $('#cpick').innerHTML = picked
+      ? `<div class="cpk">${icon('user', 16, '#16a34a')}<div><b>${esc(picked.name)}</b><span>${customerLine(picked) || 'Cliente do ERP'}</span></div><span class="cls" id="cunpick" title="Desvincular cliente">${icon('x', 16)}</span></div>`
+      : '';
+    $('#cunpick')?.addEventListener('click', () => {
+      picked = null;
+      $('#cdoc').value = '';
+      $('#cname').value = '';
+      drawPick();
+      input.focus();
+    });
+  };
+  const close = () => { box.hidden = true; box.innerHTML = ''; found = []; hi = -1; };
+  const drawList = () => {
+    box.hidden = !found.length;
+    box.innerHTML = found.map((c, i) => `<div class="res ${i === hi ? 'on' : ''}" data-ci="${i}">${icon('user', 18, '#64748b')}<div class="pd" style="flex:1"><b>${esc(c.name)}</b><div class="mut" style="font-size:11.5px">${customerLine(c)}</div></div></div>`).join('');
+    box.querySelectorAll('[data-ci]').forEach((el) => el.addEventListener('mousedown', (e) => { e.preventDefault(); choose(Number(el.dataset.ci)); }));
+  };
+  const choose = (i) => {
+    const c = found[i];
+    if (!c) return;
+    const doc = String(c.doc || '').replace(/\D/g, '');
+    picked = { id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city };
+    $('#cdoc').value = picked.doc ? fmtDoc(picked.doc) : '';
+    $('#cname').value = picked.name;
+    input.value = '';
+    close();
+    drawPick();
+    hint(picked.doc ? '' : 'Este cliente não tem CPF/CNPJ no ERP. Digite abaixo se ele quiser na nota.');
+    (picked.doc ? $('#cname') : $('#cdoc')).focus();
+  };
+  const search = async () => {
+    const term = input.value.trim();
+    if (term.length < 2 || !customersOn()) { close(); hint(''); return; }
+    const mine = ++seq;
+    hint('Buscando clientes no ERP…');
+    const res = await api('GET', `/api/pdv/clientes?q=${encodeURIComponent(term)}&limit=15`, undefined, 8000);
+    if (mine !== seq || !document.body.contains(input)) return;
+    if (res.offline) { close(); return hint('Sem conexão com o ERP: digite o CPF/CNPJ e o nome abaixo.'); }
+    if (!res.ok) {
+      close();
+      return hint(res.status === 404 || res.status === 501
+        ? 'O ERP desta loja ainda não tem a busca de clientes. Digite o CPF/CNPJ abaixo.'
+        : esc(res.data?.message || 'Não foi possível buscar clientes.'));
+    }
+    found = Array.isArray(res.data?.data) ? res.data.data : [];
+    hi = found.length ? 0 : -1;
+    drawList();
+    hint(found.length ? '↑ ↓ para escolher, Enter para usar o cliente' : 'Nenhum cliente encontrado. Digite o CPF/CNPJ abaixo.');
+  };
+
+  drawPick();
+  if (!customersOn()) hint('O ERP desta loja ainda não tem a busca de clientes. Digite o CPF/CNPJ abaixo.');
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, 300);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
+      drawList();
+    } else if (e.key === 'Enter' && hi >= 0) {
+      e.preventDefault();
+      choose(hi);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  // Trocar o nome à mão desfaz o vínculo com o cliente do ERP
+  $('#cname').addEventListener('input', () => {
+    if (picked && $('#cname').value.trim().toUpperCase() !== picked.name) { picked = null; drawPick(); }
+  });
+  return null;
 }
 
 function confirmCancel() {
