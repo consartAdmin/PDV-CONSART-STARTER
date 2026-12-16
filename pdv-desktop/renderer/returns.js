@@ -5,7 +5,7 @@
 // ║ estoque e o valor sai do caixa (ou vira vale-troca)                  ║
 // ╚══════════════════════════════════════════════════════════════════════╝
 
-/* global state, $, api, esc, money, num, hhmm, when, icon, toast, render, openModal, closeModal, modalHead, showBusy,
+/* global state, $, api, apiErrorText, esc, money, num, hhmm, when, icon, toast, render, openModal, closeModal, modalHead, showBusy,
    printDoc, printReceipt, retryNfce, nfceOn, fmtDoc, round2, PAYMENT_METHODS,
    buildCancelHtml, buildReturnHtml */
 
@@ -173,7 +173,7 @@ async function doCancel(h, reason, restock) {
   const res = await api('POST', `/api/pdv/vendas/${encodeURIComponent(h.pdv_uuid)}/cancelar`, { reason, restock }, 70000);
   closeModal();
   if (!res.ok) {
-    const msg = res.offline ? 'Sem conexão com o ERP. Cancelamento precisa de internet.' : (res.data?.message || 'Não foi possível cancelar.');
+    const msg = res.offline ? 'Sem conexão com o ERP. Cancelamento precisa de internet.' : apiErrorText(res, 'Não foi possível cancelar');
     return showCancelSale(h, { reason, restock, error: msg });
   }
   const d = res.data.data;
@@ -218,7 +218,7 @@ async function showReturn(h) {
   showBusy('Carregando a venda…', 'Itens que ainda podem voltar');
   const res = await api('GET', `/api/pdv/vendas/${encodeURIComponent(h.pdv_uuid)}/devolucoes`, undefined, 20000);
   closeModal();
-  if (!res.ok) return toast(res.offline ? 'Sem conexão com o ERP. Devolução precisa de internet.' : (res.data?.message || 'Não foi possível abrir a devolução.'), 'err');
+  if (!res.ok) return toast(res.offline ? 'Sem conexão com o ERP. Devolução precisa de internet.' : apiErrorText(res, 'Não foi possível abrir a devolução'), 'err');
   const data = res.data.data;
   const doc = String(data.sale.customer_doc || h.customer_doc || '').replace(/\D/g, '');
   const name = String(data.sale.customer_name || h.customer_name || '').trim();
@@ -349,7 +349,7 @@ async function submitReturn() {
   if (!res.ok || res.data?.data?.status !== 'CONCLUIDA') {
     // Erro de autorização: a senha some
     if (res.status === 403) r.auth.password = '';
-    return fail(res.data?.message || 'Não foi possível concluir a devolução.');
+    return fail(apiErrorText(res, 'Não foi possível concluir a devolução'));
   }
   const ret = res.data.data;
   h.returns = [...(h.returns || []).filter((x) => x.return_uuid !== ret.return_uuid), ret];

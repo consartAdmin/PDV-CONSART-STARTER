@@ -65,6 +65,29 @@ function createWindow() {
 ipcMain.handle('store:read', (_e, name, fallback) => readStore(name, fallback));
 ipcMain.handle('store:write', (_e, name, data) => writeStore(name, data));
 
+/* Resposta que não é JSON (página HTML de erro do servidor/gateway): vira uma frase legível */
+function plainError(text, status, who) {
+  const t = String(text || '').trim();
+  if (!t) return status >= 400 ? `${who} respondeu HTTP ${status} sem descrição.` : null;
+  if (/^\s*</.test(t)) {
+    const title = (t.match(/<title>([^<]{1,120})<\/title>/i) || [])[1];
+    return `${who} respondeu HTTP ${status}${title ? ` (${title.trim()})` : ''}: o servidor está fora do ar ou reiniciando. Tente de novo em instantes.`;
+  }
+  return t.slice(0, 300);
+}
+
+/* Falha de rede com o motivo em português (DNS, recusa, certificado, tempo esgotado) */
+function offlineMessage(error, who) {
+  const code = error?.cause?.code || error?.code || '';
+  const why = error?.name === 'AbortError' ? 'o servidor demorou demais para responder'
+    : code === 'ENOTFOUND' || code === 'EAI_AGAIN' ? 'endereço não encontrado (DNS) — confira a internet'
+    : code === 'ECONNREFUSED' ? 'conexão recusada pelo servidor'
+    : code === 'ECONNRESET' ? 'a conexão caiu no meio'
+    : /CERT|SSL|TLS/i.test(code) ? 'problema no certificado de segurança (confira a data e hora do PC)'
+    : error?.message || 'sem resposta';
+  return `Sem conexão com ${who}: ${why}.`;
+}
+
 /* ── API do ERP (feita aqui para não depender de CORS) ─────────────── */
 ipcMain.handle('api:request', async (_e, { method = 'GET', url, token, body, timeoutMs = 15000 }) => {
   const config = readStore('config', {}) || {};
@@ -102,10 +125,10 @@ ipcMain.handle('api:request', async (_e, { method = 'GET', url, token, body, tim
     }
     const text = await res.text();
     let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { message: text.slice(0, 300) }; }
+    try { data = text ? JSON.parse(text) : null; } catch { data = { message: plainError(text, res.status, 'O ERP') }; }
     return { ok: res.ok, status: res.status, data };
   } catch (error) {
-    return { ok: false, offline: true, status: 0, data: { message: `Sem conexão com o ERP (${error.name === 'AbortError' ? 'tempo esgotado' : error.message}).` } };
+    return { ok: false, offline: true, status: 0, data: { message: offlineMessage(error, 'o ERP') } };
   } finally {
     clearTimeout(timer);
   }
@@ -127,10 +150,10 @@ ipcMain.handle('activation:activate', async (_e, { key, fiscalUrl, timeoutMs = 1
     });
     const text = await res.text();
     let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { message: text.slice(0, 300) }; }
+    try { data = text ? JSON.parse(text) : null; } catch { data = { message: plainError(text, res.status, 'A Consart') }; }
     return { ok: res.ok, status: res.status, data };
   } catch (error) {
-    return { ok: false, offline: true, status: 0, data: { message: `Sem conexão com a Consart (${error.name === 'AbortError' ? 'tempo esgotado' : error.message}).` } };
+    return { ok: false, offline: true, status: 0, data: { message: offlineMessage(error, 'a Consart') } };
   } finally {
     clearTimeout(timer);
   }

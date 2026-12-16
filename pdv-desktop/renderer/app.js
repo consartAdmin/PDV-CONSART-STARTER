@@ -70,9 +70,104 @@ function logo(size) {
 let toastTimer;
 function toast(message, kind = '') {
   const el = $('#toast');
-  el.innerHTML = `<div class="toast ${kind}">${kind === 'ok' ? icon('check', 18) : ''}${esc(message)}</div>`;
+  const text = String(message || '').trim() || (kind === 'err' ? 'Erro sem descrição. Abra Vendas para ver o detalhe ou avise o suporte Consart.' : '');
+  if (!text) return;
+  const mark = kind === 'ok' ? icon('check', 18) : kind === 'err' ? '<span class="tbang">!</span>' : '';
+  el.innerHTML = `<div class="toast ${kind}" title="Clique para fechar">${mark}<span>${esc(text)}</span></div>`;
+  el.firstElementChild.addEventListener('click', () => { el.innerHTML = ''; });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.innerHTML = ''; }, 3500);
+  // Erro fica mais tempo na tela (e mais ainda quando o texto é longo): dá tempo de ler
+  const ms = kind === 'err' ? Math.min(20000, 7000 + text.length * 60) : 3500;
+  toastTimer = setTimeout(() => { el.innerHTML = ''; }, ms);
+}
+
+/**
+ * Texto claro para uma resposta do ERP que deu errado: nunca uma barra vazia ou um "erro" genérico.
+ * Usa a mensagem do ERP quando ela existe e explica o código HTTP quando não existe.
+ */
+function apiErrorText(res, what = 'O ERP não aceitou a operação') {
+  if (!res) return `${what}: o ERP não respondeu.`;
+  const msg = String(res.data?.message || '').trim();
+  if (res.offline) return msg || 'Sem conexão com o ERP. Confira a internet e tente de novo.';
+  if (res.ok) return msg;
+  if (res.status === 401) return 'Sessão expirada no ERP. Saia (Sair) e entre de novo no caixa.';
+  if (res.status === 403) return msg || 'Este usuário não tem permissão para esta operação no ERP.';
+  if (res.status === 404 && !msg) return `${what}: o ERP desta loja não tem este recurso (HTTP 404). Atualize o ERP ou avise o suporte Consart.`;
+  if (res.status >= 500) {
+    const extra = msg && !/^erro interno no servidor\.?$/i.test(msg) ? `: ${msg.replace(/^erro interno no servidor[.:]?\s*/i, '')}` : '';
+    return `${what}: o ERP teve um erro interno (HTTP ${res.status})${extra}. Tente de novo; se continuar, avise o suporte Consart.`;
+  }
+  return msg || `${what} (HTTP ${res.status}, sem descrição do ERP).`;
+}
+
+/** Linha "Detalhe técnico" das janelas de erro (código HTTP e código do erro do ERP). */
+function apiErrorTech(res) {
+  if (!res) return '';
+  if (res.offline) return 'Sem resposta do servidor';
+  return [res.status ? `HTTP ${res.status}` : '', res.data?.error && res.data.error !== 'INTERNAL_ERROR' ? res.data.error : ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * Janela de erro: fica na tela até o operador apertar OK (Enter). Mostra o que aconteceu,
+ * o motivo exato (vindo do ERP ou da SEFAZ) e o que fazer.
+ *   title    o que deu errado, curto
+ *   message  motivo (pode ter várias linhas; linhas com "• " viram lista)
+ *   help     o que fazer
+ *   tech     detalhe técnico (HTTP, código)
+ *   banner   destaque no topo (ex.: TROCO R$ 10,00)
+ *   retry    { label, run } botão para tentar de novo
+ */
+function showError({ title, message, help, tech, banner, retry } = {}) {
+  const lines = String(message || '').trim() || 'O sistema não informou o motivo.';
+  const body = lines.split('\n').map((l) => l.trim()).filter(Boolean);
+  const bullets = body.filter((l) => l.startsWith('• '));
+  const text = body.filter((l) => !l.startsWith('• '));
+  openModal(`<div class="eh"><span class="ebang">!</span><div><b>${esc(title || 'Não foi possível concluir')}</b>${tech ? `<span>Detalhe técnico: ${esc(tech)}</span>` : ''}</div><span class="cls" data-close>${icon('x', 20)}</span></div>
+    ${banner ? `<div class="ebanner">${esc(banner)}</div>` : ''}
+    <div class="eb">${text.map((l) => `<p>${esc(l)}</p>`).join('')}
+      ${bullets.length ? `<ul class="elist">${bullets.map((l) => `<li>${esc(l.slice(2))}</li>`).join('')}</ul>` : ''}
+      ${help ? `<div class="ehelp"><b>O que fazer</b>${esc(help)}</div>` : ''}</div>
+    <div class="mf">${retry ? `<div class="btn" id="eretry">${esc(retry.label || 'Tentar de novo')}</div>` : ''}<div class="sp"></div><div class="btn pri big" data-close data-enter>OK <kbd>Enter</kbd></div></div>`, { width: 640 });
+  if (retry) $('#eretry').addEventListener('click', () => { closeModal(); retry.run(); });
+}
+
+/** Título, motivo e o que fazer para uma NFC-e que não foi autorizada. */
+function nfceProblem(nfce) {
+  const st = nfce?.status || 'PENDENTE';
+  const msg = String(nfce?.message || '').trim();
+  if (/sem dados fiscais/i.test(msg)) {
+    return {
+      title: 'NFC-e não emitida: produto sem dados fiscais',
+      message: msg,
+      help: 'No ERP, abra cada produto da lista (Produtos → Fiscal) e vincule uma Classificação Fiscal com NCM, CFOP de saída, CSTs e IBS/CBS. Depois, aqui no caixa, abra Vendas e clique em Retransmitir nesta venda.',
+    };
+  }
+  if (st === 'REJEITADA') {
+    return {
+      title: 'NFC-e rejeitada pela SEFAZ',
+      message: msg ? `Motivo informado pela SEFAZ: ${msg}` : 'A SEFAZ rejeitou a nota, mas não informou o motivo.',
+      help: 'Corrija no ERP o cadastro indicado no motivo (produto, cliente ou dados da empresa) e clique em Retransmitir nesta venda, na tela Vendas. Se não souber o que corrigir, envie este motivo ao suporte Consart ou ao contador.',
+    };
+  }
+  if (st === 'DENEGADA') {
+    return {
+      title: 'NFC-e denegada pela SEFAZ',
+      message: msg ? `Motivo informado pela SEFAZ: ${msg}` : 'A SEFAZ denegou o uso da nota.',
+      help: 'Denegação indica problema no cadastro do emitente ou do cliente na SEFAZ e não pode ser corrigida no caixa. Fale com o contador.',
+    };
+  }
+  if (st === 'PENDENTE' || st === 'PROCESSANDO') {
+    return {
+      title: 'NFC-e ainda sem resposta da SEFAZ',
+      message: msg || 'A SEFAZ ou a API fiscal ainda não respondeu sobre esta nota.',
+      help: 'A venda está gravada no ERP. Em alguns instantes, abra Vendas e clique em Retransmitir nesta venda para consultar a nota.',
+    };
+  }
+  return {
+    title: 'NFC-e não emitida',
+    message: msg || `A nota ficou com a situação "${st}" e o ERP não informou o motivo.`,
+    help: 'Corrija o que o motivo indica e clique em Retransmitir nesta venda, na tela Vendas. Se o motivo não estiver claro, envie esta tela ao suporte Consart.',
+  };
 }
 
 async function api(method, url, body, timeoutMs) {
@@ -111,7 +206,7 @@ async function refreshCatalog() {
   const all = [];
   for (let offset = 0; ; offset += CATALOG_PAGE) {
     const res = await api('GET', `/api/pdv/catalogo?limit=${CATALOG_PAGE}&offset=${offset}`);
-    if (!res.ok) return false;
+    if (!res.ok) { state.catalogError = apiErrorText(res, 'Não foi possível baixar o catálogo'); return false; }
     all.push(...res.data.items);
     if (res.data.items.length < CATALOG_PAGE || all.length >= res.data.total) break;
   }
@@ -317,13 +412,16 @@ async function syncQueue() {
     while (state.queue.length) {
       const sale = state.queue[0];
       const res = await api('POST', '/api/pdv/vendas', sale.payload, 70000);
+      // Guarda o motivo da última falha: a tela mostra o motivo real, não "sem conexão" para tudo
+      state.lastSyncError = res.ok ? null : { status: res.status, offline: Boolean(res.offline), message: apiErrorText(res, 'O ERP não gravou a venda'), tech: apiErrorTech(res) };
       if (res.offline || res.status === 401) break;
       if (!res.ok && res.status >= 500) break;
       const hist = state.history.find((h) => h.pdv_uuid === sale.payload.pdv_uuid);
       if (hist) {
         hist.status = res.ok ? 'SINCRONIZADA' : 'ERRO';
         hist.sale_id = res.data?.sale?.sale_id ?? null;
-        hist.error = res.ok ? null : res.data?.message;
+        hist.error = res.ok ? null : apiErrorText(res, 'O ERP não gravou a venda');
+        hist.error_tech = res.ok ? null : apiErrorTech(res);
         hist.stock_status = res.data?.sale?.stock_status ?? null;
         if (res.data?.nfce) hist.nfce = res.data.nfce;
       }
@@ -562,21 +660,29 @@ function viewProducts() {
     </tbody></table></div></div></main>`;
 }
 
+/* Motivo curto embaixo da etiqueta vermelha: a 1ª frase (o motivo completo abre no clique) */
+const shortReason = (m) => {
+  const t = String(m || '').split('\n')[0].trim();
+  return t.length > 90 ? `${t.slice(0, 88)}…` : t;
+};
+
 const historyList = () => state.history.filter((h) => !state.session || h.session_id === state.session.session_id);
 
 function viewHistory() {
   const list = historyList();
   if (state.histSel != null && state.histSel >= list.length) state.histSel = list.length ? list.length - 1 : null;
-  const pill = (h) => (h.status === 'SINCRONIZADA' ? '<span class="pill g">No ERP</span>' : h.status === 'ERRO' ? `<span class="pill r" title="${esc(h.error)}">Erro</span>` : '<span class="pill y">Na fila</span>');
+  const pill = (h) => (h.status === 'SINCRONIZADA' ? '<span class="pill g">No ERP</span>' : h.status === 'ERRO' ? `<span class="pill r pclk" data-errinfo="${esc(h.pdv_uuid)}" data-kind="erp" title="Clique para ver o motivo">Erro&nbsp;ⓘ</span>` : '<span class="pill y">Na fila</span>');
   const nfcePill = (h) => {
     if (h.non_fiscal) return `${isCanceled(h) ? saleStatusPills(h) : `<span class="pill y" title="Concluída com cupom sem valor fiscal: não emite NFC-e">Sem valor fiscal</span>${saleStatusPills(h)}`}`;
     if (isCanceled(h)) return saleStatusPills(h);
     if (!nfceOn()) return '';
     const st = h.nfce?.status;
     if (st === 'AUTORIZADA') return `<span class="pill g" title="Chave ${esc(h.nfce.key)}">NFC-e ${esc(h.nfce.number)}</span>${saleStatusPills(h)}`;
-    if (st === 'REJEITADA' || st === 'ERRO' || st === 'DENEGADA') return `<span class="pill r" title="${esc(h.nfce.message)}">NFC-e ${st === 'ERRO' ? 'com erro' : st.toLowerCase()}</span>`;
+    if (st === 'REJEITADA' || st === 'ERRO' || st === 'DENEGADA') return `<span class="pill r pclk" data-errinfo="${esc(h.pdv_uuid)}" data-kind="nfce" title="Clique para ver o motivo">NFC-e ${st === 'ERRO' ? 'com erro' : st.toLowerCase()} ⓘ</span><div class="emot">${esc(shortReason(h.nfce.message))}</div>`;
     if (h.status !== 'SINCRONIZADA') return '<span class="pill y">NFC-e após sincronizar</span>';
-    return `<span class="pill y" title="${esc(h.nfce?.message || '')}">NFC-e pendente</span>`;
+    return h.nfce?.message
+      ? `<span class="pill y pclk" data-errinfo="${esc(h.pdv_uuid)}" data-kind="nfce" title="Clique para ver o motivo">NFC-e pendente ⓘ</span>`
+      : '<span class="pill y">NFC-e pendente</span>';
   };
   // Série, número e ambiente da NFC-e (o ambiente vem da nota ou, antes da 1ª tentativa, do emitente)
   const nfceInfo = (h) => {
@@ -735,7 +841,7 @@ function showParkSale() {
       close();
       return hint(res.status === 404 || res.status === 501
         ? 'O ERP desta loja ainda não tem a busca de clientes. O texto digitado fica como identificação.'
-        : esc(res.data?.message || 'Não foi possível buscar clientes.'));
+        : esc(apiErrorText(res, 'Não foi possível buscar clientes')));
     }
     found = Array.isArray(res.data?.data) ? res.data.data : [];
     hi = found.length ? 0 : -1;
@@ -892,7 +998,7 @@ async function createParkedLink(p) {
   if (!state.token) return { error: 'Entre no ERP (online) para gerar o link.' };
   const res = await api('POST', '/api/pdv/vendas-salvas/comprovantes', { parked: p, store_name: state.config.storeName || '' }, 15000);
   if (res.offline) return { error: 'Sem conexão com o ERP. Gere o link depois, em Salvas.' };
-  if (!res.ok) return { error: res.status === 404 ? 'O ERP desta loja ainda não tem o comprovante por link. Atualize o ERP.' : (res.data?.message || 'Não foi possível gerar o link.') };
+  if (!res.ok) return { error: res.status === 404 ? 'O ERP desta loja ainda não tem o comprovante por link. Atualize o ERP.' : apiErrorText(res, 'Não foi possível gerar o link') };
   const link = { token: res.data.data.token, url: res.data.data.url, at: res.data.data.created_at, saved_at: p.saved_at, confirmed_at: null };
   const rec = state.parked.find((x) => x.id === p.id) || p;
   rec.links = [...(rec.links || []), link];
@@ -1041,7 +1147,7 @@ async function go(view) {
     await syncQueue();
     const res = await api('GET', `/api/pdv/caixa/${state.session.session_id}/resumo`);
     if (res.ok) state.summary = res.data.data;
-    else toast(res.data?.message || 'Não foi possível carregar o resumo do caixa.', 'err');
+    else toast(apiErrorText(res, 'Não foi possível carregar o resumo do caixa'), 'err');
   }
   render();
 }
@@ -1149,7 +1255,7 @@ async function action(act) {
     case 'reload-catalog': {
       toast('Atualizando catálogo…');
       const ok = await refreshCatalog();
-      toast(ok ? `Catálogo atualizado: ${num(state.catalog.length)} produtos.` : 'Sem conexão com o ERP.', ok ? 'ok' : 'err');
+      toast(ok ? `Catálogo atualizado: ${num(state.catalog.length)} produtos.` : (state.catalogError || 'Não foi possível atualizar o catálogo.'), ok ? 'ok' : 'err');
       return render();
     }
     default: return null;
@@ -1164,6 +1270,8 @@ document.addEventListener('click', (e) => {
   }
   const nf = e.target.closest('[data-nfce]');
   if (nf) retryNfce(nf.dataset.nfce);
+  const ei = e.target.closest('[data-errinfo]');
+  if (ei) { e.stopPropagation(); showSaleError(ei.dataset.errinfo, ei.dataset.kind); }
 });
 
 async function retryNfce(pdvUuid) {
@@ -1172,7 +1280,9 @@ async function retryNfce(pdvUuid) {
   showBusy(hist.nfce?.number != null || ['REJEITADA', 'ERRO'].includes(hist.nfce?.status) ? 'Retransmitindo NFC-e…' : 'Emitindo NFC-e…', 'Aguardando a autorização da SEFAZ');
   const res = await api('POST', `/api/pdv/vendas/${encodeURIComponent(pdvUuid)}/nfce`, undefined, 70000);
   closeModal();
-  if (!res.ok) return toast(res.data?.message || 'Não foi possível emitir a NFC-e.', 'err');
+  if (!res.ok) {
+    return showError({ title: 'Não foi possível emitir a NFC-e', message: apiErrorText(res, 'O ERP não emitiu a NFC-e'), tech: apiErrorTech(res), retry: { label: 'Tentar de novo', run: () => retryNfce(pdvUuid) } });
+  }
   hist.nfce = res.data.nfce;
   await window.pdv.write('history', state.history.slice(0, 500));
   render();
@@ -1180,8 +1290,24 @@ async function retryNfce(pdvUuid) {
     toast(`NFC-e ${hist.nfce.number} autorizada.`, 'ok');
     printReceipt(hist);
   } else {
-    toast(`NFC-e não autorizada: ${hist.nfce?.message || hist.nfce?.status}`, 'err');
+    showError({ ...nfceProblem(hist.nfce), retry: { label: 'Retransmitir de novo', run: () => retryNfce(pdvUuid) } });
   }
+}
+
+/* Clique na etiqueta vermelha (Erro / NFC-e com erro) da tela Vendas: mostra o motivo completo */
+function showSaleError(pdvUuid, kind) {
+  const h = state.history.find((x) => x.pdv_uuid === pdvUuid);
+  if (!h) return;
+  if (kind === 'erp') {
+    return showError({
+      title: 'O ERP recusou esta venda',
+      message: h.error || 'O ERP não informou o motivo.',
+      tech: h.error_tech,
+      help: 'A venda ficou só neste caixa e não foi para o ERP. Corrija o que o motivo indica e refaça a venda. Se não souber o que corrigir, envie esta tela ao suporte Consart.',
+    });
+  }
+  const can = h.status === 'SINCRONIZADA' && !isCanceled(h);
+  return showError({ ...nfceProblem(h.nfce), retry: can ? { label: 'Retransmitir agora', run: () => retryNfce(pdvUuid) } : null });
 }
 
 function showBusy(title, sub) {
@@ -1396,7 +1522,7 @@ function showCustomer() {
       close();
       return hint(res.status === 404 || res.status === 501
         ? 'O ERP desta loja ainda não tem a busca de clientes. Digite o CPF/CNPJ abaixo.'
-        : esc(res.data?.message || 'Não foi possível buscar clientes.'));
+        : esc(apiErrorText(res, 'Não foi possível buscar clientes')));
     }
     found = Array.isArray(res.data?.data) ? res.data.data : [];
     hi = found.length ? 0 : -1;
@@ -1459,7 +1585,7 @@ function showOpenCash() {
   const submit = async () => {
     if (!state.token) { $('#merr').textContent = 'É preciso estar conectado ao ERP para abrir o caixa.'; return; }
     const res = await api('POST', '/api/pdv/caixa/abrir', { terminal: state.config.terminal, opening_amount: parseMoney($('#oa').value), notes: $('#on').value });
-    if (!res.ok) { $('#merr').textContent = res.data?.message || 'Não foi possível abrir o caixa.'; return; }
+    if (!res.ok) { $('#merr').textContent = apiErrorText(res, 'Não foi possível abrir o caixa'); return; }
     state.session = res.data.data.session;
     await window.pdv.write('session', state.session);
     state.lockModal = false;
@@ -1483,7 +1609,7 @@ function showCashMovement(type) {
       const value = parseMoney(amount);
       if (!(value > 0)) return 'Informe um valor maior que zero.';
       const res = await api('POST', `/api/pdv/caixa/${state.session.session_id}/movimentos`, { type, amount: value, reason });
-      if (!res.ok) return res.offline ? 'Sem conexão com o ERP. Tente de novo quando a internet voltar.' : (res.data?.message || 'Erro ao registrar.');
+      if (!res.ok) return res.offline ? 'Sem conexão com o ERP. Tente de novo quando a internet voltar.' : apiErrorText(res, 'O ERP não registrou o movimento');
       closeModal();
       toast(`${label} de ${money(value)} registrada.`, 'ok');
       if (state.view === 'caixa') go('caixa');
@@ -1715,9 +1841,33 @@ async function concludeSale() {
       closeModal();
       render();
       const st = record.nfce?.status;
+      const banner = change > 0 ? `TROCO ${money(change)}` : '';
       if (st === 'AUTORIZADA') toast(`NFC-e ${record.nfce.number} autorizada${trocoMsg}`, 'ok');
-      else if (record.status !== 'SINCRONIZADA') toast(`Sem conexão: venda na fila, NFC-e sai ao sincronizar${trocoMsg}`, 'err');
-      else toast(`Venda gravada, NFC-e não autorizada: ${record.nfce?.message || st}${trocoMsg}`, 'err');
+      else if (record.status === 'ERRO') {
+        showError({
+          title: 'O ERP recusou a venda',
+          message: record.error,
+          tech: record.error_tech,
+          banner,
+          help: 'A venda ficou só neste caixa (marcada com Erro na tela Vendas) e a NFC-e não foi emitida. Corrija o que o motivo indica e refaça a venda. Se não souber o que corrigir, envie esta tela ao suporte Consart.',
+        });
+      } else if (record.status !== 'SINCRONIZADA') {
+        const e = state.lastSyncError;
+        if (e && !e.offline && e.status !== 401) {
+          showError({
+            title: 'Venda na fila: o ERP deu erro ao gravar',
+            message: e.message,
+            tech: e.tech,
+            banner,
+            help: 'A venda está guardada neste caixa e será enviada de novo sozinha. A NFC-e sai quando o ERP aceitar a venda. Se repetir, avise o suporte Consart.',
+          });
+        } else {
+          toast(`${e?.status === 401 ? 'Sessão do ERP expirada' : 'Sem conexão com o ERP'}: venda na fila, a NFC-e sai ao sincronizar${trocoMsg}`, 'err');
+        }
+      } else {
+        const p = nfceProblem(record.nfce);
+        showError({ ...p, title: p.title, message: `A venda foi gravada no ERP, mas a NFC-e não foi autorizada.\n${p.message}`, banner });
+      }
       if (shouldPrint) printReceipt(record);
       return;
     }
@@ -1759,7 +1909,7 @@ async function closeCash() {
     <div class="mf"><div class="btn" data-close>Voltar</div><div class="sp"></div><div class="btn pri big" id="cf">${icon('lock', 18, '#fff')} Fechar caixa</div></div>`, { width: 520 });
   $('#cf').addEventListener('click', async () => {
     const res = await api('POST', `/api/pdv/caixa/${s.session.session_id}/fechar`, { counted, notes: $('#cn').value });
-    if (!res.ok) { $('#merr').textContent = res.data?.message || 'Não foi possível fechar o caixa.'; return; }
+    if (!res.ok) { $('#merr').textContent = apiErrorText(res, 'Não foi possível fechar o caixa'); return; }
     await printDoc(buildClosingHtml(res.data.data, counted, state.config));
     state.session = null;
     await window.pdv.write('session', null);
@@ -1810,7 +1960,7 @@ function renderLogin() {
       state.token = null;
       toast('Entrou sem internet. As vendas ficam na fila até o ERP voltar.', 'err');
     } else {
-      $('#lerr').textContent = res.data?.message || 'Não foi possível entrar.';
+      $('#lerr').textContent = res.status === 401 ? (res.data?.message || 'Usuário ou senha inválidos.') : apiErrorText(res, 'Não foi possível entrar');
       return;
     }
     localStorage.setItem('pdv-last-user', username);
@@ -1927,7 +2077,7 @@ async function showSetup(firstRun, tab = 'caixa') {
     if (data.activationKey) {
       $('#serr').textContent = 'Ativando…';
       const r = await window.pdv.activate({ key: data.activationKey, fiscalUrl: state.config.fiscalUrl });
-      if (!r.ok) { showTab('caixa'); $('#serr').textContent = r.status === 401 ? 'Chave inválida ou revogada.' : (r.data?.message || 'Não foi possível ativar.'); return; }
+      if (!r.ok) { showTab('caixa'); $('#serr').textContent = r.status === 401 ? 'Chave inválida ou revogada.' : apiErrorText(r, 'A Consart não ativou a chave'); return; }
       const activated = configFromActivation(r.data);
       if (!activated.apiUrl) { $('#serr').textContent = 'Chave válida, mas a empresa ainda não tem o endereço do ERP cadastrado na Consart.'; return; }
       // Nome da loja e CNPJ vêm da ativação, a menos que o operador tenha digitado outros
@@ -1966,3 +2116,15 @@ setInterval(() => {
 
 window.pdv.info().then((i) => { state.version = i.version; }).catch(() => {});
 boot();
+
+/* Erro inesperado na tela do caixa: aparece com o motivo, em vez de o botão "não fazer nada" */
+window.addEventListener('error', (e) => {
+  if (!e.message) return;
+  console.error(e.error || e.message);
+  toast(`Erro inesperado no caixa: ${e.message}. Se repetir, envie esta mensagem ao suporte Consart.`, 'err');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = e.reason?.message || String(e.reason || '');
+  console.error(e.reason);
+  toast(`Erro inesperado no caixa: ${msg || 'sem descrição'}. Se repetir, envie esta mensagem ao suporte Consart.`, 'err');
+});

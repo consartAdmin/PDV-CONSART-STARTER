@@ -140,7 +140,24 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 .th .ph,.fi .ph{color:#cbd5e1}
 .amt input{font-size:inherit;font-weight:800}
 .toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:11px 18px;border-radius:10px;font-weight:600;font-size:13.5px;box-shadow:0 10px 30px rgba(2,6,23,.35);z-index:50;display:flex;gap:8px;align-items:center}
-.toast.ok{background:#166534}.toast.err{background:#b91c1c}
+.toast.ok{background:#166534}
+/* .toast.err precisa de cor própria: a regra .err (erro de formulário, texto vermelho) pintava o texto de vermelho sobre o fundo vermelho e a barra parecia vazia */
+.toast.err{background:#b91c1c;color:#fff;font-size:13.5px;margin-top:0;cursor:pointer}
+.toast{max-width:min(820px,90vw);white-space:pre-line;line-height:1.35}
+.tbang{flex:none;width:20px;height:20px;border-radius:50%;background:#fff;color:#b91c1c;font-weight:800;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+.eh{display:flex;align-items:flex-start;gap:14px;padding:18px 22px;background:#fef2f2;border-bottom:1px solid #fecaca}
+.eh>div{flex:1}.eh b{display:block;font-size:18px;font-weight:700;color:#991b1b}.eh span:not(.ebang){font-size:12px;color:#7f1d1d;opacity:.8}.eh .cls{color:#b91c1c;opacity:.6;cursor:pointer}
+.ebang{flex:none;width:36px;height:36px;border-radius:50%;background:#dc2626;color:#fff;font-weight:800;font-size:20px;display:flex;align-items:center;justify-content:center}
+.ebanner{margin:14px 22px 0;padding:10px 14px;border-radius:10px;background:#166534;color:#fff;font-size:20px;font-weight:800;text-align:center}
+.eb{padding:14px 22px 18px;font-size:14px;color:#1e293b;max-height:56vh;overflow:auto}
+.eb p{margin:0 0 8px;line-height:1.45}
+.elist{margin:4px 0 10px;padding:0;list-style:none;border:1px solid #fecaca;border-radius:10px;overflow:hidden}
+.elist li{padding:8px 12px;border-bottom:1px solid #fee2e2;font-weight:600;color:#7f1d1d;background:#fff}
+.elist li:last-child{border-bottom:none}
+.ehelp{margin-top:10px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#78350f;line-height:1.45}
+.ehelp b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px}
+.pclk{cursor:pointer}.pclk:hover{filter:brightness(.95);text-decoration:underline}
+.emot{font-size:11px;color:#b91c1c;margin-top:3px;max-width:260px;line-height:1.3}
 .fm{padding:18px 22px;display:flex;flex-direction:column;gap:4px}
 .fm label{font-size:12px;font-weight:600;color:#334155;margin-top:10px}
 .fm .hint{font-size:11.5px;color:var(--mut)}
