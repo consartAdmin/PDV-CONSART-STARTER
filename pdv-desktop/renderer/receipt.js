@@ -52,6 +52,17 @@ function receiptCss(config) {
 `;
 }
 
+function receiptDelivery(sale) {
+  const d = sale.delivery;
+  if (!d || !(Number(sale.freight) > 0)) return '';
+  const street = `${d.street || ''}, ${d.number || 'S/N'}${d.complement ? ` - ${d.complement}` : ''}`;
+  const zip = String(d.zip || '').replace(/^(\d{5})(\d{3})$/, '$1-$2');
+  return `<hr><div class="c b sm">ENTREGA A DOMICÍLIO</div>
+    <div class="sm">${receiptEsc(d.name || sale.customer_name || '')}</div>
+    <div class="sm">${receiptEsc(street)}</div>
+    <div class="sm">${receiptEsc(d.district || '')} · ${receiptEsc(d.city || '')}/${receiptEsc(d.state || '')}${zip ? ` · CEP ${receiptEsc(zip)}` : ''}</div>`;
+}
+
 function buildReceiptHtml(sale, config, nfceEnabled = false) {
   const lines = sale.items.map((it, i) => `
     <tr><td colspan="3">${String(i + 1).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
@@ -68,10 +79,12 @@ function buildReceiptHtml(sale, config, nfceEnabled = false) {
     <div class="c">Venda ${receiptEsc(sale.number)} · ${receiptEsc(config.terminal)} · ${when}</div>
     <div class="c">Operador: ${receiptEsc(sale.operator_name)}</div>
     ${sale.customer_doc ? `<div class="c">CPF/CNPJ: ${receiptEsc(sale.customer_doc)}</div>` : ''}
+    ${receiptDelivery(sale)}
     <hr><table>${lines}</table><hr>
     <table>
       <tr><td>Subtotal</td><td class="r">${receiptMoney(sale.subtotal)}</td></tr>
       ${sale.discount_total ? `<tr><td>Descontos</td><td class="r">-${receiptMoney(sale.discount_total)}</td></tr>` : ''}
+      ${Number(sale.freight) > 0 ? `<tr><td>Frete</td><td class="r">+${receiptMoney(sale.freight)}</td></tr>` : ''}
       <tr><td class="big">TOTAL R$</td><td class="r big">${receiptMoney(sale.total)}</td></tr>
     </table><hr>
     <table>${pays}<tr><td class="b">Troco</td><td class="r b">${receiptMoney(sale.change)}</td></tr></table>
@@ -121,6 +134,7 @@ function buildDanfceHtml(sale, nfce, issuer, config) {
       <tr><td>Qtde. total de itens</td><td class="r">${qty}</td></tr>
       <tr><td>Valor total R$</td><td class="r">${receiptMoney(sale.subtotal)}</td></tr>
       ${sale.discount_total ? `<tr><td>Descontos R$</td><td class="r">-${receiptMoney(sale.discount_total)}</td></tr>` : ''}
+      ${Number(sale.freight) > 0 ? `<tr><td>Frete R$</td><td class="r">+${receiptMoney(sale.freight)}</td></tr>` : ''}
       <tr><td class="big">Valor a pagar R$</td><td class="r big">${receiptMoney(sale.total)}</td></tr>
     </table><hr>
     <table><tr><td class="b">FORMA DE PAGAMENTO</td><td class="r b">VALOR PAGO R$</td></tr>${pays}
@@ -128,7 +142,7 @@ function buildDanfceHtml(sale, nfce, issuer, config) {
     <div class="c b sm">Consulte pela Chave de Acesso em</div>
     <div class="c sm">${receiptEsc(nfce.url_chave || '')}</div>
     <div class="c key">${receiptEsc(formatKey(nfce.key))}</div><hr>
-    <div class="c sm">${doc ? `CONSUMIDOR - ${doc.length === 11 ? 'CPF' : 'CNPJ'} ${receiptEsc(formatDoc(doc))}` : 'CONSUMIDOR NÃO IDENTIFICADO'}</div><hr>
+    <div class="c sm">${doc ? `CONSUMIDOR - ${doc.length === 11 ? 'CPF' : 'CNPJ'} ${receiptEsc(formatDoc(doc))}` : 'CONSUMIDOR NÃO IDENTIFICADO'}</div>${receiptDelivery(sale)}<hr>
     <div class="c b sm">NFC-e nº ${receiptEsc(String(nfce.number).padStart(9, '0'))} Série ${receiptEsc(String(nfce.series).padStart(3, '0'))} ${receiptEsc(issued)}</div>
     <div class="c sm">Protocolo de autorização: ${receiptEsc(nfce.protocol || '')}</div>
     <div class="c sm">Data de autorização: ${receiptEsc(authorized)}</div>
@@ -163,12 +177,14 @@ function buildNonFiscalHtml(sale, config) {
       <tr><td>Cliente</td><td class="r">${receiptEsc(sale.customer_name || 'Consumidor final')}</td></tr>
       ${sale.customer_doc ? `<tr><td>CPF/CNPJ</td><td class="r">${receiptEsc(sale.customer_doc)}</td></tr>` : ''}
     </table>
+    ${receiptDelivery(sale)}
     <hr><table><tr><td class="b">Cód / Descrição</td><td></td><td></td></tr>
     <tr><td class="b">Qtde Un x Vl Unit</td><td class="r b">Desc</td><td class="r b">Total</td></tr>${lines}</table><hr>
     <table>
       <tr><td>Qtde. de itens</td><td class="r">${sale.items.length} (${Number(qtd).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} un.)</td></tr>
       <tr><td>Subtotal</td><td class="r">${receiptMoney(sale.subtotal)}</td></tr>
       ${sale.discount_total ? `<tr><td>Descontos</td><td class="r">-${receiptMoney(sale.discount_total)}</td></tr>` : ''}
+      ${Number(sale.freight) > 0 ? `<tr><td>Frete</td><td class="r">+${receiptMoney(sale.freight)}</td></tr>` : ''}
       <tr><td class="big">TOTAL R$</td><td class="r big">${receiptMoney(sale.total)}</td></tr>
     </table><hr>
     <table><tr><td class="b">FORMA DE PAGAMENTO</td><td class="r b">VALOR R$</td></tr>${pays}<tr><td>Troco</td><td class="r">${receiptMoney(sale.change)}</td></tr></table>
@@ -250,12 +266,14 @@ function buildParkedReceiptHtml(p, config) {
       <tr><td>Operador</td><td class="r">${receiptEsc(saves[saves.length - 1]?.operator_name || p.operator_name || '')}</td></tr>
     </table>
     ${p.notes ? `<hr><div>Obs.: ${receiptEsc(p.notes)}</div>` : ''}
+    ${receiptDelivery({ freight: p.freight, delivery: p.delivery, customer_name: c.name })}
     <hr><table>${blocks}</table><hr>
     <table>
       <tr><td>Qtde. de itens</td><td class="r">${p.cart.length} (${Number(qtd).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} un.)</td></tr>
       <tr><td>Subtotal</td><td class="r">${receiptMoney(subtotal)}</td></tr>
       ${disc ? `<tr><td>Descontos</td><td class="r">-${receiptMoney(disc)}</td></tr>` : ''}
-      <tr><td class="big">TOTAL R$</td><td class="r big">${receiptMoney(subtotal - disc)}</td></tr>
+      ${Number(p.freight) > 0 ? `<tr><td>Frete</td><td class="r">+${receiptMoney(p.freight)}</td></tr>` : ''}
+      <tr><td class="big">TOTAL R$</td><td class="r big">${receiptMoney(subtotal - disc + (Number(p.freight) || 0))}</td></tr>
     </table>
     <div class="box"><b>NÃO É DOCUMENTO FISCAL</b><span class="sm">A NFC-e é emitida quando a venda for concluída e paga</span></div>
     <div class="c" style="margin-top:14px">______________________________</div>

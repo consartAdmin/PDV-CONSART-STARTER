@@ -63,7 +63,7 @@ kbd{font-family:Inter;font-size:10px;font-weight:700;background:rgba(15,23,42,.0
 .park.disabled{opacity:.45}
 .nv{position:relative}.nb{position:absolute;top:4px;right:12px;min-width:17px;height:17px;border-radius:9px;background:#f59e0b;color:#fff;font-size:10px;font-style:normal;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
 .acts{display:flex;justify-content:space-between}.acts span{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#475569}
-.kb{height:30px;background:#0b1220;color:#94a3b8;font-size:11px;display:flex;align-items:center;gap:16px;padding:0 16px}
+.kb{height:30px;background:#0b1220;color:#94a3b8;font-size:11px;display:flex;align-items:center;gap:12px;padding:0 14px;white-space:nowrap}
 .kb kbd{background:#1e293b;border-color:#334155;color:#e2e8f0;margin-right:5px}.kb .ver{color:#64748b}
 /* modal */
 .ov{position:absolute;inset:0;background:rgba(2,6,23,.55);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:5}
@@ -273,3 +273,11 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 .three.auth{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:0 10px 10px;margin-top:10px}
 .sumr{display:flex;align-items:center;gap:8px;margin-top:12px;padding:12px 14px;border-radius:12px;background:#fff7ed;border:1px solid #fed7aa;font-size:13px}.sumr b{margin-left:12px;font-size:20px;color:#9a3412}
 .opts{display:flex;flex-direction:column;gap:8px}.optr{display:flex;align-items:center;gap:10px;border:1px solid #e2e8f0;border-radius:10px;padding:11px 12px;font-weight:600;cursor:pointer}.optr:hover{border-color:#16a34a;background:#f0fdf4}.optr.dng{color:#b91c1c}
+
+/* Frete · entrega a domicílio (F8) */
+.sum .frt{cursor:pointer;color:#1d4ed8}.sum .frt span{display:flex;align-items:center;gap:6px}.sum .frt b{color:#1d4ed8}
+.dlv{display:flex;align-items:center;gap:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:9px 12px;cursor:pointer}
+.dlv div{flex:1;min-width:0}.dlv b{display:block;font-size:12px;color:#1e3a8a}.dlv span{font-size:12px;color:#334155;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fm .g2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.fm .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 12px}
+.fm .fnote{display:flex;gap:8px;align-items:flex-start;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:10px;padding:9px 12px;font-size:12.5px;line-height:1.4}
+.fm .fnote svg{flex:none;margin-top:1px}
