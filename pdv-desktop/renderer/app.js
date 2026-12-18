@@ -38,6 +38,7 @@ const state = {
   selected: -1,
   customer: { doc: '', name: '' },
   saleDiscount: 0,
+  freight: null, // { value, delivery: { doc, name, zip, street, number, complement, district, city, state, phone } }
   view: 'venda',
   results: [],
   resultIndex: 0,
@@ -235,7 +236,8 @@ function cartTotals() {
   const itemDiscounts = round2(state.cart.reduce((s, it) => s + (it.discount || 0), 0));
   const discountTotal = round2(itemDiscounts + state.saleDiscount);
   const units = state.cart.reduce((s, it) => s + it.quantity, 0);
-  return { subtotal, itemDiscounts, discountTotal, total: round2(subtotal - discountTotal), units };
+  const freight = round2(state.freight?.value || 0);
+  return { subtotal, itemDiscounts, discountTotal, freight, total: round2(subtotal - discountTotal + freight), units };
 }
 
 function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, grade, unitChosen = false } = {}) {
@@ -392,6 +394,7 @@ function clearSale() {
   state.selected = -1;
   state.customer = { doc: '', name: '' };
   state.saleDiscount = 0;
+  state.freight = null;
   state.results = [];
   state.parkedMeta = null;
 }
@@ -600,7 +603,7 @@ function renderHeaderOnly() {
 }
 
 function keysBar() {
-  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
+  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F8', 'Frete'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
   return `<footer class="kb">${k.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('')}<span class="sp"></span>
     <span class="ver">Consart Starter v${esc(state.version || '1.0')} · Fila: <b id="fila">${state.queue.length}</b></span></footer>`;
 }
@@ -638,12 +641,13 @@ function viewSale() {
   </div>
   <div class="rc">
     <div class="cust" data-act="customer">${icon('user', 18, '#16a34a')}<div><b>${esc(state.customer.name || 'Consumidor final')}</b><span>${state.customer.doc ? `CPF/CNPJ na nota: ${esc(state.customer.doc)}` : 'Sem CPF na nota'}</span></div><span class="kc">F5</span></div>
-    <div class="sum"><div><span>Subtotal (${num(t.units)} itens)</span><b>${money(t.subtotal)}</b></div><div><span>Descontos</span><b class="${t.discountTotal ? 'dsc' : ''}">${t.discountTotal ? '− ' : ''}${money(t.discountTotal)}</b></div></div>
+    <div class="sum"><div><span>Subtotal (${num(t.units)} itens)</span><b>${money(t.subtotal)}</b></div><div><span>Descontos</span><b class="${t.discountTotal ? 'dsc' : ''}">${t.discountTotal ? '− ' : ''}${money(t.discountTotal)}</b></div>${t.freight ? `<div class="frt" data-act="freight" title="Alterar frete (F8)"><span>${icon('truck', 14)} Frete · entrega a domicílio</span><b>+ ${money(t.freight)}</b></div>` : ''}</div>
+    ${state.freight ? `<div class="dlv" data-act="freight">${icon('pin', 15, '#2563eb')}<div><b>Entregar em</b><span>${esc(deliveryLine(state.freight.delivery))}</span></div><span class="kc">F8</span></div>` : ''}
     <div class="total"><span>TOTAL A PAGAR</span><b>${money(t.total)}</b><small>${state.cart.length ? `${state.cart.length} produto(s)` : 'Nenhum item'}</small></div>
     <div class="pays">${PAYMENT_METHODS.slice(0, 4).map((m, i) => `<div class="pay" data-pay="${m.code}">${icon(m.icon, 22)}<b>${m.short}</b><kbd>${i + 1}</kbd></div>`).join('')}</div>
     <div class="fin ${state.cart.length ? '' : 'disabled'}" data-act="finish">Finalizar venda <kbd>F10</kbd></div>
     <div class="park ${state.cart.length ? '' : 'disabled'}" data-act="park">${icon('save', 16)}Salvar venda para concluir depois<kbd>F9</kbd></div>
-    <div class="acts"><span data-act="discount">${icon('tag', 15)}Desconto</span><span data-act="remove">${icon('del', 15)}Remover item</span><span class="red" data-act="cancel">${icon('x', 15)}Cancelar venda</span></div>
+    <div class="acts"><span data-act="discount">${icon('tag', 15)}Desconto</span><span data-act="freight">${icon('truck', 15)}Frete</span><span data-act="remove">${icon('del', 15)}Remover item</span><span class="red" data-act="cancel">${icon('x', 15)}Cancelar venda</span></div>
   </div></main>`;
 }
 
@@ -713,7 +717,7 @@ function viewHistory() {
 // Vendas salvas: itens guardados neste PC para concluir (pagamento + NFC-e) depois.
 // A mesma venda pode ser aberta e salva de novo várias vezes no mês: cada item guarda
 // a data/hora em que entrou (added_at) e a venda guarda quando foi criada e cada vez que foi salva.
-const parkedTotal = (p) => round2(p.cart.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0) - (p.saleDiscount || 0));
+const parkedTotal = (p) => round2(p.cart.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0) - (p.saleDiscount || 0) + (Number(p.freight) || 0));
 
 /* Itens agrupados pelo momento em que foram incluídos (mesmo minuto = mesma inclusão), mais antigos primeiro. */
 function parkedBatches(p) {
@@ -823,7 +827,11 @@ function showParkSale() {
     const c = found[i];
     if (!c) return;
     const doc = String(c.doc || '').replace(/\D/g, '');
-    picked = { id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city };
+    picked = {
+      id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city,
+      // Endereço do cadastro: preenche a entrega a domicílio (F8 Frete)
+      zip: c.zip || '', street: c.street || '', number: c.number || '', complement: c.complement || '', district: c.district || '', state: c.state || '',
+    };
     input.value = picked.name;
     close();
     drawPick();
@@ -881,7 +889,7 @@ async function parkCurrentSale(label, notes, customer) {
   const before = meta?.reopened_at;
   const added = state.cart.filter((it) => !before || !it.added_at || it.added_at >= before).length;
   const cust = customer
-    ? { id: customer.id, name: customer.name, doc: customer.doc || '', phone: customer.phone || null, trade_name: customer.trade_name || null, city: customer.city || null }
+    ? { ...customer, doc: customer.doc || '', phone: customer.phone || null, trade_name: customer.trade_name || null, city: customer.city || null }
     : { ...state.customer };
   const record = {
     id: meta?.id || crypto.randomUUID(),
@@ -894,6 +902,7 @@ async function parkCurrentSale(label, notes, customer) {
     notes,
     customer: cust,
     saleDiscount: state.saleDiscount,
+    ...(state.freight ? { freight: state.freight.value, delivery: state.freight.delivery } : {}),
     cart: state.cart.map((it) => ({ ...it, added_at: it.added_at || now })),
     links: meta?.links || [],
   };
@@ -966,6 +975,7 @@ async function resumeParked(id) {
   state.cart = p.cart.map((it) => ({ ...it, added_at: it.added_at || p.saved_at || createdAt }));
   state.customer = { doc: '', name: '', ...p.customer };
   state.saleDiscount = Number(p.saleDiscount) || 0;
+  state.freight = Number(p.freight) > 0 && p.delivery ? { value: Number(p.freight), delivery: p.delivery } : null;
   state.parkedMeta = {
     id: p.id,
     created_at: createdAt,
@@ -1244,6 +1254,7 @@ async function action(act) {
     case 'logout': return logout();
     case 'customer': return showCustomer();
     case 'discount': return showDiscount();
+    case 'freight': return showFreight();
     case 'remove': return removeItem(state.selected);
     case 'cancel': return confirmCancel();
     case 'finish': return showPayment();
@@ -1331,6 +1342,7 @@ document.addEventListener('keydown', (e) => {
     F5: () => showCustomer(),
     F6: () => showCashMovement('SANGRIA'),
     F7: () => showCashMovement('SUPRIMENTO'),
+    F8: () => showFreight(),
     F9: () => showParkSale(),
     F10: () => showPayment(),
     Delete: () => removeItem(state.selected),
@@ -1501,7 +1513,11 @@ function showCustomer() {
     const c = found[i];
     if (!c) return;
     const doc = String(c.doc || '').replace(/\D/g, '');
-    picked = { id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city };
+    picked = {
+      id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city,
+      // Endereço do cadastro: preenche a entrega a domicílio (F8 Frete)
+      zip: c.zip || '', street: c.street || '', number: c.number || '', complement: c.complement || '', district: c.district || '', state: c.state || '',
+    };
     $('#cdoc').value = picked.doc ? fmtDoc(picked.doc) : '';
     $('#cname').value = picked.name;
     input.value = '';
@@ -1556,6 +1572,67 @@ function showCustomer() {
   $('#cname').addEventListener('input', () => {
     if (picked && $('#cname').value.trim().toUpperCase() !== picked.name) { picked = null; drawPick(); }
   });
+  return null;
+}
+
+/* ── Frete (entrega a domicílio) ───────────────────────────────────── */
+const UFS = ['AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA', 'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO'];
+
+function deliveryLine(d) {
+  if (!d) return '';
+  const street = [d.street, d.number || 'S/N'].filter(Boolean).join(', ');
+  return [street + (d.complement ? ` - ${d.complement}` : ''), d.district, [d.city, d.state].filter(Boolean).join('/')].filter(Boolean).join(' · ');
+}
+
+/**
+ * F8 — Frete. Na NFC-e o frete só é aceito em entrega a domicílio (indPres 4, rejeição 753),
+ * que exige CPF/CNPJ (787) e endereço do cliente (788). O frete entra no total a pagar.
+ */
+function showFreight() {
+  if (!state.cart.length) return toast('Adicione itens antes de lançar o frete.');
+  const t = cartTotals();
+  const cur = state.freight?.delivery || {};
+  const c = state.customer || {};
+  const d = {
+    doc: cur.doc || (c.doc ? fmtDoc(String(c.doc).replace(/\D/g, '')) : ''),
+    name: cur.name || c.name || '',
+    zip: cur.zip || c.zip || '', street: cur.street || c.street || '', number: cur.number || c.number || '',
+    complement: cur.complement || c.complement || '', district: cur.district || c.district || '',
+    city: cur.city || c.city || '', state: cur.state || c.state || state.config.nfce?.issuer?.state || 'MG', phone: cur.phone || c.phone || '',
+  };
+  const fromErp = !state.freight && c.id && d.street;
+  const inp = (name, label, extra = '', style = '') => `<div style="${style}"><label>${label}</label><div class="in"><input name="${name}" value="${esc(d[name])}" ${extra}></div></div>`;
+  simpleForm({
+    title: 'Frete · entrega a domicílio',
+    sub: `Produtos ${money(t.subtotal - t.discountTotal)} · o frete soma no total a pagar`,
+    width: 640,
+    fields: `<div class="fnote">${icon('info', 16, '#2563eb')}<span>${nfceOn() ? 'Na NFC-e o frete só é aceito como <b>entrega a domicílio</b>: CPF/CNPJ e endereço do cliente são obrigatórios e saem impressos no cupom.' : 'O frete e o endereço de entrega saem impressos no cupom.'}</span></div>
+      <label>Valor do frete (R$)</label><div class="in"><input name="value" value="${state.freight ? esc(String(state.freight.value.toFixed(2)).replace('.', ',')) : ''}" placeholder="0,00" style="font-size:18px;font-weight:700"></div>
+      ${fromErp ? `<div class="hint">${icon('user', 12)} Endereço preenchido com o cadastro do cliente no ERP. Confira antes de salvar.</div>` : ''}
+      <div class="g2">${inp('doc', 'CPF ou CNPJ do cliente', 'placeholder="000.000.000-00"')}${inp('name', 'Nome do cliente')}</div>
+      <div class="g3">${inp('zip', 'CEP', 'placeholder="00000-000"')}${inp('street', 'Rua / Avenida', '', 'grid-column:span 2')}</div>
+      <div class="g3">${inp('number', 'Número')}${inp('complement', 'Complemento')}${inp('district', 'Bairro')}</div>
+      <div class="g3">${inp('city', 'Cidade', '', 'grid-column:span 2')}<div><label>UF</label><div class="in"><select name="state">${UFS.map((u) => `<option ${u === d.state ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div></div>
+      ${state.freight ? '<div class="hint"><a href="#" id="frm">Remover o frete desta venda</a></div>' : ''}`,
+    okLabel: 'Aplicar frete',
+    onOk: (f) => {
+      const value = round2(parseMoney(f.value));
+      if (!(value > 0)) return 'Informe o valor do frete.';
+      const doc = String(f.doc || '').replace(/\D/g, '');
+      if (doc.length !== 11 && doc.length !== 14) return 'Entrega a domicílio exige o CPF (11 dígitos) ou CNPJ (14) do cliente.';
+      const req = { name: 'o nome', street: 'a rua', district: 'o bairro', city: 'a cidade' };
+      for (const [k, label] of Object.entries(req)) if (!String(f[k] || '').trim()) return `Informe ${label} da entrega.`;
+      const up = (v) => String(v || '').trim().toUpperCase();
+      const delivery = { doc, name: up(f.name), zip: String(f.zip || '').replace(/\D/g, ''), street: up(f.street), number: up(f.number) || 'S/N', complement: up(f.complement), district: up(f.district), city: up(f.city), state: f.state, phone: d.phone };
+      state.freight = { value, delivery };
+      // O cliente da entrega é o cliente da nota (CPF/CNPJ e nome)
+      state.customer = { ...state.customer, doc: fmtDoc(doc), name: delivery.name };
+      closeModal();
+      render();
+      return null;
+    },
+  });
+  $('#frm')?.addEventListener('click', (e) => { e.preventDefault(); state.freight = null; closeModal(); render(); toast('Frete removido.'); });
   return null;
 }
 
@@ -1792,6 +1869,7 @@ async function concludeSale() {
       customer_doc: state.customer.doc || null,
       sold_at: soldAt,
       discount: state.saleDiscount,
+      ...(t.freight > 0 ? { freight: t.freight, delivery: state.freight.delivery } : {}),
       items: state.cart.map((it) => ({
         product_code: it.product_code, description: it.description, barcode: it.barcode, unit: it.unit,
         unit_factor: it.unit_factor, quantity: it.quantity, unit_price: it.unit_price, discount: it.discount,
@@ -1814,6 +1892,8 @@ async function concludeSale() {
       payments: state.pay.payments,
       subtotal: t.subtotal,
       discount_total: t.discountTotal,
+      freight: t.freight,
+      delivery: t.freight > 0 ? state.freight.delivery : null,
       total: t.total,
       paid,
       change,
