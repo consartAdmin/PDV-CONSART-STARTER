@@ -27,6 +27,7 @@ const state = {
   byCode: new Map(),
   byBarcode: new Map(),
   catalogAt: null,
+  priceTables: [], // tabelas de preço ativas no ERP [{ price_id, name }]
   queue: [],
   history: [],
   favorites: {},
@@ -205,16 +206,68 @@ function indexCatalog(items) {
 
 async function refreshCatalog() {
   const all = [];
+  let priceTables = [];
   for (let offset = 0; ; offset += CATALOG_PAGE) {
     const res = await api('GET', `/api/pdv/catalogo?limit=${CATALOG_PAGE}&offset=${offset}`);
     if (!res.ok) { state.catalogError = apiErrorText(res, 'Não foi possível baixar o catálogo'); return false; }
+    if (!offset) priceTables = Array.isArray(res.data.price_tables) ? res.data.price_tables : [];
     all.push(...res.data.items);
     if (res.data.items.length < CATALOG_PAGE || all.length >= res.data.total) break;
   }
   indexCatalog(all);
+  state.priceTables = priceTables;
   state.catalogAt = new Date().toISOString();
-  await window.pdv.write('catalog', { at: state.catalogAt, items: all });
+  await window.pdv.write('catalog', { at: state.catalogAt, items: all, price_tables: priceTables });
   return true;
+}
+
+/* ── Tabela de preço do cliente ─────────────────────────────────────── */
+// O catálogo traz o preço de cada produto em todas as tabelas (product.prices).
+// Com cliente do ERP vinculado a uma tabela, a venda usa os preços dela; produto que não
+// está na tabela do cliente fica com o preço padrão (sale_price).
+const priceTablesOn = () => Boolean(state.config.features?.price_tables) && state.priceTables.length > 0;
+const customerPriceId = () => (priceTablesOn() && Number(state.customer?.price_id)) || null;
+
+function priceFor(product, priceId = customerPriceId()) {
+  const special = priceId ? Number(product?.prices?.[priceId]) : 0;
+  if (special > 0) return { price: special, price_id: priceId, special: true };
+  return { price: Number(product?.sale_price || 0), price_id: null, special: false };
+}
+
+/*
+ * Troca os preços da venda na tela para a tabela do cliente atual (ou volta ao padrão).
+ * Itens de uma venda salva incluídos antes de reabrir mantêm o preço da época.
+ * Devolve quantos itens mudaram de preço.
+ */
+function applyCustomerPrices() {
+  const before = state.parkedMeta?.reopened_at;
+  let changed = 0;
+  for (const it of state.cart) {
+    if (before && it.added_at && it.added_at < before) continue;
+    const product = state.byCode.get(String(it.product_code));
+    if (!product) continue;
+    const p = priceFor(product);
+    const price = round2(p.price * (Number(it.unit_factor) || 1));
+    if (price === it.unit_price && (p.price_id || null) === (it.price_id || null)) continue;
+    it.unit_price = price;
+    it.price_id = p.price_id;
+    it.discount = Math.min(it.discount || 0, round2(it.quantity * price));
+    changed++;
+  }
+  return changed;
+}
+
+function priceTableName(priceId) {
+  return state.priceTables.find((t) => Number(t.price_id) === Number(priceId))?.name || state.customer?.price_table_name || `Tabela ${priceId}`;
+}
+
+/* Depois de trocar o cliente: reprecifica e avisa o operador. */
+function customerPricesChanged(prevPriceId) {
+  const now = customerPriceId();
+  if ((prevPriceId || null) === (now || null)) return;
+  const n = applyCustomerPrices();
+  const name = now ? `tabela ${priceTableName(now)}` : 'preço padrão';
+  toast(n ? `Preços da ${name} aplicados em ${n} item(ns).` : `Venda usando ${name}.`, 'ok');
 }
 
 function searchCatalog(term) {
@@ -251,10 +304,12 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
   if (grades.length && !grade) return showGradePicker(product, { quantity, unit, factor, barcode, unitChosen: true });
 
   const u = unit || product.unit || 'UN';
-  const price = round2(Number(product.sale_price || 0) * factor);
+  const tablePrice = priceFor(product);
+  const price = round2(tablePrice.price * factor);
   const gradeId = grade?.product_grade_id || null;
   const existing = state.cart.findIndex((it) => it.product_code === product.product_code && it.unit === u
     && Number(it.unit_factor || 1) === Number(factor || 1) && (it.product_grade_id || null) === gradeId && !it.discount
+    && it.unit_price === price
     // Venda salva reaberta: o que já estava salvo fica na linha dele, com a data em que foi incluído
     && !(state.parkedMeta && it.added_at && it.added_at < state.parkedMeta.reopened_at));
   if (existing >= 0) {
@@ -269,6 +324,7 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
       unit_factor: factor,
       quantity,
       unit_price: price,
+      price_id: tablePrice.price_id,
       discount: 0,
       image_url: product.image_url,
       added_at: new Date().toISOString(),
@@ -335,7 +391,7 @@ function choiceModal({ title, sub, options, footer = '', okLabel = 'Adicionar', 
 
 function showUnitPicker(product, opts) {
   const units = productUnits(product);
-  const base = Number(product.sale_price || 0);
+  const base = priceFor(product).price;
   choiceModal({
     title: 'Escolha a unidade',
     sub: `${esc(product.description)} · Cód. ${esc(product.product_code)}${opts.quantity !== 1 ? ` · Qtd ${num(opts.quantity)}` : ''}`,
@@ -362,7 +418,7 @@ function showGradePicker(product, opts) {
       right: g.stock_qty == null ? '' : `Estoque ${num(g.stock_qty)}`,
       rightCls: g.stock_qty != null && !(Number(g.stock_qty) > 0) ? 'zero' : '',
     })),
-    footer: `${hasStock ? 'Estoque livre nos lotes da grade · ' : ''}${money(Number(product.sale_price || 0) * (opts.factor || 1))}`,
+    footer: `${hasStock ? 'Estoque livre nos lotes da grade · ' : ''}${money(priceFor(product).price * (opts.factor || 1))}`,
     onPick: (i) => addToCart(product, { ...opts, grade: grades[i] }),
   });
 }
@@ -444,7 +500,7 @@ async function syncQueue() {
 async function boot() {
   state.config = (await window.pdv.read('config', {})) || {};
   const cached = await window.pdv.read('catalog', null);
-  if (cached?.items) { indexCatalog(cached.items); state.catalogAt = cached.at; }
+  if (cached?.items) { indexCatalog(cached.items); state.catalogAt = cached.at; state.priceTables = cached.price_tables || []; }
   state.queue = (await window.pdv.read('queue', [])) || [];
   state.history = (await window.pdv.read('history', [])) || [];
   state.favorites = (await window.pdv.read('favorites', {})) || {};
@@ -612,7 +668,7 @@ function searchBox() {
   const results = state.results.length ? `<div class="results">${state.results.map((p, i) => `
       <div class="res ${i === state.resultIndex ? 'on' : ''}" data-res="${i}">${thumb(p)}
         <div class="pd"><b>${esc(p.description)}</b><span>Cód. ${esc(p.product_code)}${p.barcodes?.[0] ? ` · EAN ${esc(p.barcodes[0].barcode)}` : ''}</span></div>
-        <span class="stk">${p.grades?.length ? `${p.grades.length} grade${p.grades.length > 1 ? 's' : ''}<br>` : ''}Estoque ${num(p.stock_qty)}</span><span class="pr">${money(p.sale_price)}</span></div>`).join('')}</div>` : '';
+        <span class="stk">${p.grades?.length ? `${p.grades.length} grade${p.grades.length > 1 ? 's' : ''}<br>` : ''}Estoque ${num(p.stock_qty)}</span><span class="pr">${money(priceFor(p).price)}</span></div>`).join('')}</div>` : '';
   return `<div class="srch">${icon('scan', 22, '#16a34a')}<input id="scan" autocomplete="off" placeholder="Bipe o código de barras ou busque por nome, código ou EAN (3*código = quantidade 3)"><span class="kc">F2</span>${results}</div>`;
 }
 
@@ -624,7 +680,7 @@ function viewSale() {
 
   const rows = state.cart.map((it, i) => `
     <div class="row ${i === state.selected ? 'sel' : ''}" data-row="${i}"><span class="n">${i + 1}</span>${thumb(it)}
-      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
+      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${it.price_id ? ` · <em class="ptag">${icon('tag', 11)} ${esc(priceTableName(it.price_id))}</em>` : (customerPriceId() && !(state.parkedMeta && it.added_at < state.parkedMeta.reopened_at) ? ' · <em class="ptag off">Preço padrão (fora da tabela)</em>' : '')}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
       <div class="qty"><i data-dec="${i}">${icon('minus', 14)}</i><b>${num(it.quantity)}</b><i data-inc="${i}">${icon('plus', 14)}</i></div>
       <span class="un">${money(it.unit_price)}</span>
       ${it.discount ? `<span class="dsc">− ${money(it.discount)}</span>` : '<span class="mut">—</span>'}
@@ -633,14 +689,14 @@ function viewSale() {
 
   return `<main class="mn"><div class="lc">
     ${favs.length ? `<div class="sec"><div class="sh"><b>Atalhos rápidos</b><span class="mut">Mais vendidos neste caixa</span></div>
-      <div class="favs">${favs.map((p) => `<div class="fav" data-fav="${esc(p.product_code)}">${thumb(p, 'fi')}<div class="fn">${esc(p.description)}</div><div class="fp">${money(p.sale_price)}</div></div>`).join('')}</div></div>` : ''}
+      <div class="favs">${favs.map((p) => `<div class="fav" data-fav="${esc(p.product_code)}">${thumb(p, 'fi')}<div class="fn">${esc(p.description)}</div><div class="fp">${money(priceFor(p).price)}</div></div>`).join('')}</div></div>` : ''}
     <div class="sec cartc"><div class="sh"><b>Itens da venda</b><span class="badge">${state.cart.length} produtos · ${num(t.units)} un.</span>${state.parkedMeta ? `<span class="pkm">${icon('save', 13)} Venda salva <b>${esc(state.parkedMeta.label)}</b> · criada em ${when(state.parkedMeta.created_at)}</span>` : ''}<span class="sp"></span>
       <span class="mut">${state.session ? `Caixa nº ${state.session.session_id} · aberto ${hhmm(state.session.opened_at)}` : 'Caixa fechado'}</span></div>
       <div class="thd"><span class="n">#</span><span style="width:48px"></span><span style="flex:1">Produto</span><span style="width:112px;text-align:center">Qtd</span><span class="un">Unitário</span><span style="width:90px;text-align:right">Desconto</span><span class="tt">Total</span><span class="rm"></span></div>
       <div class="rows">${rows || `<div class="empty">${icon('scan', 40, '#cbd5e1', 1.5)}<b>Pronto para vender</b>Bipe um produto ou digite o nome na busca.</div>`}</div></div>
   </div>
   <div class="rc">
-    <div class="cust" data-act="customer">${icon('user', 18, '#16a34a')}<div><b>${esc(state.customer.name || 'Consumidor final')}</b><span>${state.customer.doc ? `CPF/CNPJ na nota: ${esc(state.customer.doc)}` : 'Sem CPF na nota'}</span></div><span class="kc">F5</span></div>
+    <div class="cust" data-act="customer">${icon('user', 18, '#16a34a')}<div><b>${esc(state.customer.name || 'Consumidor final')}</b><span>${state.customer.doc ? `CPF/CNPJ na nota: ${esc(state.customer.doc)}` : 'Sem CPF na nota'}</span>${customerPriceId() ? `<span class="ctab">${icon('tag', 12, '#15803d')} Tabela de preço: <b>${esc(priceTableName(customerPriceId()))}</b></span>` : ''}</div><span class="kc">F5</span></div>
     <div class="sum"><div><span>Subtotal (${num(t.units)} itens)</span><b>${money(t.subtotal)}</b></div><div><span>Descontos</span><b class="${t.discountTotal ? 'dsc' : ''}">${t.discountTotal ? '− ' : ''}${money(t.discountTotal)}</b></div>${t.freight ? `<div class="frt" data-act="freight" title="Alterar frete (F8)"><span>${icon('truck', 14)} Frete · entrega a domicílio</span><b>+ ${money(t.freight)}</b></div>` : ''}</div>
     ${state.freight ? `<div class="dlv" data-act="freight">${icon('pin', 15, '#2563eb')}<div><b>Entregar em</b><span>${esc(deliveryLine(state.freight.delivery))}</span></div><span class="kc">F8</span></div>` : ''}
     <div class="total"><span>TOTAL A PAGAR</span><b>${money(t.total)}</b><small>${state.cart.length ? `${state.cart.length} produto(s)` : 'Nenhum item'}</small></div>
@@ -767,7 +823,8 @@ async function persistParked() {
 const customersOn = () => state.config.features?.customers !== false;
 
 function customerLine(c) {
-  return [c.trade_name && c.trade_name !== c.name ? c.trade_name : '', c.doc ? `CPF/CNPJ ${fmtDoc(c.doc)}` : '', c.phone, c.city, c.id ? `Cód. ${c.id}` : '']
+  return [c.trade_name && c.trade_name !== c.name ? c.trade_name : '', c.doc ? `CPF/CNPJ ${fmtDoc(c.doc)}` : '', c.phone, c.city, c.id ? `Cód. ${c.id}` : '',
+    priceTablesOn() && c.price_id ? `Tabela ${c.price_table_name || priceTableName(c.price_id)}` : '']
     .filter(Boolean).map(esc).join(' · ');
 }
 
@@ -831,6 +888,8 @@ function showParkSale() {
       id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city,
       // Endereço do cadastro: preenche a entrega a domicílio (F8 Frete)
       zip: c.zip || '', street: c.street || '', number: c.number || '', complement: c.complement || '', district: c.district || '', state: c.state || '',
+      // Tabela de preço do cadastro do cliente
+      price_id: c.price_id || null, price_table_name: c.price_table_name || null,
     };
     input.value = picked.name;
     close();
@@ -891,6 +950,12 @@ async function parkCurrentSale(label, notes, customer) {
   const cust = customer
     ? { ...customer, doc: customer.doc || '', phone: customer.phone || null, trade_name: customer.trade_name || null, city: customer.city || null }
     : { ...state.customer };
+  // Cliente escolhido ao salvar: a venda passa a usar a tabela de preço dele
+  if (customer) {
+    const prevPriceId = customerPriceId();
+    state.customer = { ...state.customer, ...cust };
+    customerPricesChanged(prevPriceId);
+  }
   const record = {
     id: meta?.id || crypto.randomUUID(),
     created_at: meta?.created_at || now,
@@ -1481,7 +1546,9 @@ function showCustomer() {
       const nm = String(name || '').trim().toUpperCase();
       // Mantém o vínculo com o cliente do ERP enquanto o nome for o mesmo
       const base = picked && picked.name === nm ? picked : {};
+      const prevPriceId = customerPriceId();
       state.customer = { ...base, doc: digits ? String(doc).trim() : '', name: nm };
+      customerPricesChanged(prevPriceId);
       closeModal();
       render();
       return null;
@@ -1517,6 +1584,8 @@ function showCustomer() {
       id: c.id, name: String(c.name || '').toUpperCase(), doc: doc.length === 11 || doc.length === 14 ? doc : '', trade_name: c.trade_name, phone: c.phone, city: c.city,
       // Endereço do cadastro: preenche a entrega a domicílio (F8 Frete)
       zip: c.zip || '', street: c.street || '', number: c.number || '', complement: c.complement || '', district: c.district || '', state: c.state || '',
+      // Tabela de preço do cadastro do cliente
+      price_id: c.price_id || null, price_table_name: c.price_table_name || null,
     };
     $('#cdoc').value = picked.doc ? fmtDoc(picked.doc) : '';
     $('#cname').value = picked.name;

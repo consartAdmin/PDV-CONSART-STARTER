@@ -9,6 +9,7 @@ import {
   ensureSchema,
   listCatalog,
   searchCustomers,
+  getPriceTablesInfo,
   createSavedReceipt,
   receiptStatus,
   upsertSavedSale,
@@ -50,7 +51,8 @@ function sendError(res, error) {
   return res.status(status).json({
     success: false,
     error: error?.code || 'INTERNAL_ERROR',
-    message: status >= 500 ? 'Erro interno no servidor.' : error.message,
+    // O caixa mostra esta mensagem na tela: no erro interno vai o motivo também, para o suporte saber o que houve
+    message: status >= 500 ? `Erro interno no servidor: ${String(error?.message || 'sem descrição').slice(0, 300)}` : error.message,
     details: error?.details,
   });
 }
@@ -76,6 +78,7 @@ export async function getConfig(req, res) {
   const enabled = isNfceEnabled();
   let issuer = null;
   if (enabled) issuer = await getIssuerForReceipt().catch(() => null);
+  const prices = await getPriceTablesInfo().catch(() => ({ enabled: false }));
   return res.json({
     success: true,
     data: {
@@ -85,7 +88,8 @@ export async function getConfig(req, res) {
       nfce: { enabled, issuer },
       // O caixa só mostra o botão "Cupom sem valor fiscal" quando o ERP anuncia este recurso
       // cancel/returns: botões Cancelar e Devolução na tela Vendas do caixa (PDV 1.14.0+)
-      features: { non_fiscal: true, customers: true, cancel: true, returns: true },
+      // price_tables: preços pela tabela do cliente (PDV 1.18.0+; catálogo traz `prices`)
+      features: { non_fiscal: true, customers: true, cancel: true, returns: true, price_tables: Boolean(prices.enabled) },
       cancel_minutes: NFCE_CANCEL_MINUTES,
     },
   });
@@ -98,7 +102,7 @@ async function emitWithLimit(sale) {
   if (!isNfceEnabled() || !sale || ['AUTORIZADA', 'CANCELADA', NFCE_NON_FISCAL].includes(sale.nfce_status)) return sale;
   const emission = emitSaleNfce(sale.sale_id).catch((error) => {
     console.error('[pdvStarterController] NFC-e:', error);
-    return sale;
+    return { ...sale, nfce_status: sale.nfce_status || 'PENDENTE', nfce_message: `Erro no ERP ao emitir a NFC-e: ${error?.message || 'sem descrição'}. Tente Retransmitir.` };
   });
   const timeout = new Promise((resolve) => setTimeout(() => resolve(null), NFCE_WAIT_MS));
   return (await Promise.race([emission, timeout])) || { ...sale, nfce_status: 'PROCESSANDO', nfce_message: 'SEFAZ demorando a responder. Consulte a NFC-e em instantes.' };
