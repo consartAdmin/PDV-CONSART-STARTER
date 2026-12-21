@@ -27,6 +27,7 @@ const state = {
   byCode: new Map(),
   byBarcode: new Map(),
   catalogAt: null,
+  defaultPriceId: 1, // tabela do sale_price (preço padrão)
   priceTables: [], // tabelas de preço ativas no ERP [{ price_id, name }]
   queue: [],
   history: [],
@@ -200,7 +201,7 @@ function indexCatalog(items) {
   state.byBarcode = new Map();
   for (const p of items) {
     state.byCode.set(String(p.product_code), p);
-    for (const b of p.barcodes || []) state.byBarcode.set(String(b.barcode), { product: p, unit: b.unit, factor: Number(b.factor) || 1 });
+    for (const b of p.barcodes || []) state.byBarcode.set(String(b.barcode), { product: p, unit: b.unit, factor: Number(b.factor) || 1, priceId: Number(b.price_id) || null });
   }
 }
 
@@ -210,14 +211,17 @@ async function refreshCatalog() {
   for (let offset = 0; ; offset += CATALOG_PAGE) {
     const res = await api('GET', `/api/pdv/catalogo?limit=${CATALOG_PAGE}&offset=${offset}`);
     if (!res.ok) { state.catalogError = apiErrorText(res, 'Não foi possível baixar o catálogo'); return false; }
-    if (!offset) priceTables = Array.isArray(res.data.price_tables) ? res.data.price_tables : [];
+    if (!offset) {
+      priceTables = Array.isArray(res.data.price_tables) ? res.data.price_tables : [];
+      state.defaultPriceId = Number(res.data.default_price_id) || 1;
+    }
     all.push(...res.data.items);
     if (res.data.items.length < CATALOG_PAGE || all.length >= res.data.total) break;
   }
   indexCatalog(all);
   state.priceTables = priceTables;
   state.catalogAt = new Date().toISOString();
-  await window.pdv.write('catalog', { at: state.catalogAt, items: all, price_tables: priceTables });
+  await window.pdv.write('catalog', { at: state.catalogAt, items: all, price_tables: priceTables, default_price_id: state.defaultPriceId });
   return true;
 }
 
@@ -225,10 +229,20 @@ async function refreshCatalog() {
 // O catálogo traz o preço de cada produto em todas as tabelas (product.prices).
 // Com cliente do ERP vinculado a uma tabela, a venda usa os preços dela; produto que não
 // está na tabela do cliente fica com o preço padrão (sale_price).
+// Unidade com tabela vinculada no ERP (Produtos > Unidades, barcodes[].price_id) usa sempre
+// o preço dessa tabela, seja qual for o cliente; sem preço nela, segue a regra acima.
 const priceTablesOn = () => Boolean(state.config.features?.price_tables) && state.priceTables.length > 0;
 const customerPriceId = () => (priceTablesOn() && Number(state.customer?.price_id)) || null;
 
-function priceFor(product, priceId = customerPriceId()) {
+function tablePrice(product, priceId) {
+  if (!priceId) return 0;
+  if (Number(priceId) === Number(state.defaultPriceId)) return Number(product?.sale_price || 0);
+  return Number(product?.prices?.[priceId]) || 0;
+}
+
+function priceFor(product, priceId = customerPriceId(), unitPriceId = null) {
+  const byUnit = priceTablesOn() ? tablePrice(product, unitPriceId) : 0;
+  if (byUnit > 0) return { price: byUnit, price_id: Number(unitPriceId), special: true, unit: true };
   const special = priceId ? Number(product?.prices?.[priceId]) : 0;
   if (special > 0) return { price: special, price_id: priceId, special: true };
   return { price: Number(product?.sale_price || 0), price_id: null, special: false };
@@ -246,7 +260,7 @@ function applyCustomerPrices() {
     if (before && it.added_at && it.added_at < before) continue;
     const product = state.byCode.get(String(it.product_code));
     if (!product) continue;
-    const p = priceFor(product);
+    const p = priceFor(product, customerPriceId(), it.unit_price_id);
     const price = round2(p.price * (Number(it.unit_factor) || 1));
     if (price === it.unit_price && (p.price_id || null) === (it.price_id || null)) continue;
     it.unit_price = price;
@@ -293,7 +307,7 @@ function cartTotals() {
   return { subtotal, itemDiscounts, discountTotal, freight, total: round2(subtotal - discountTotal + freight), units };
 }
 
-function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, grade, unitChosen = false } = {}) {
+function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, grade, unitChosen = false, unitPriceId } = {}) {
   if (!product) return;
   // Digitou o código (sem código de barras): com mais de uma unidade em productsBarCode, o operador escolhe.
   // Pelo código de barras a unidade já vem dele.
@@ -304,8 +318,12 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
   if (grades.length && !grade) return showGradePicker(product, { quantity, unit, factor, barcode, unitChosen: true });
 
   const u = unit || product.unit || 'UN';
-  const tablePrice = priceFor(product);
-  const price = round2(tablePrice.price * factor);
+  // Tabela vinculada à unidade (pelo código de barras bipado ou pela unidade + fator)
+  if (unitPriceId === undefined) {
+    unitPriceId = units.find((x) => x.unit === String(u).toUpperCase() && x.factor === (Number(factor) || 1))?.price_id || null;
+  }
+  const chosen = priceFor(product, customerPriceId(), unitPriceId);
+  const price = round2(chosen.price * factor);
   const gradeId = grade?.product_grade_id || null;
   const existing = state.cart.findIndex((it) => it.product_code === product.product_code && it.unit === u
     && Number(it.unit_factor || 1) === Number(factor || 1) && (it.product_grade_id || null) === gradeId && !it.discount
@@ -324,7 +342,8 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
       unit_factor: factor,
       quantity,
       unit_price: price,
-      price_id: tablePrice.price_id,
+      price_id: chosen.price_id,
+      unit_price_id: unitPriceId || null,
       discount: 0,
       image_url: product.image_url,
       added_at: new Date().toISOString(),
@@ -346,8 +365,12 @@ function productUnits(product) {
     const unit = String(b.unit || 'UN').toUpperCase();
     const factor = Number(b.factor) > 0 ? Number(b.factor) : 1;
     const key = `${unit}|${factor}`;
-    if (!seen.has(key)) seen.set(key, { unit, factor, barcode: b.barcode, standard: Boolean(b.standard) });
-    else if (b.standard) seen.get(key).standard = true;
+    const priceId = Number(b.price_id) || null;
+    if (!seen.has(key)) seen.set(key, { unit, factor, barcode: b.barcode, standard: Boolean(b.standard), price_id: priceId });
+    else {
+      if (b.standard) seen.get(key).standard = true;
+      if (!seen.get(key).price_id && priceId) seen.get(key).price_id = priceId;
+    }
   }
   return [...seen.values()].sort((x, y) => (y.standard - x.standard) || (x.factor - y.factor));
 }
@@ -391,17 +414,17 @@ function choiceModal({ title, sub, options, footer = '', okLabel = 'Adicionar', 
 
 function showUnitPicker(product, opts) {
   const units = productUnits(product);
-  const base = priceFor(product).price;
+  const priceOf = (u) => priceFor(product, customerPriceId(), u.price_id);
   choiceModal({
     title: 'Escolha a unidade',
     sub: `${esc(product.description)} · Cód. ${esc(product.product_code)}${opts.quantity !== 1 ? ` · Qtd ${num(opts.quantity)}` : ''}`,
     options: units.map((u) => ({
       title: u.factor > 1 ? `${u.unit} c/ ${num(u.factor)}` : u.unit,
-      sub: [u.standard ? 'Unidade padrão' : '', u.barcode ? `EAN ${u.barcode}` : ''].filter(Boolean).join(' · '),
-      right: money(base * u.factor),
+      sub: [u.standard ? 'Unidade padrão' : '', u.barcode ? `EAN ${u.barcode}` : '', priceOf(u).unit ? `Tabela ${priceTableName(u.price_id)}` : ''].filter(Boolean).join(' · '),
+      right: money(priceOf(u).price * u.factor),
     })),
     footer: 'Unidades do cadastro de códigos de barras',
-    onPick: (i) => addToCart(product, { ...opts, unit: units[i].unit, factor: units[i].factor, barcode: units[i].barcode || null, unitChosen: true }),
+    onPick: (i) => addToCart(product, { ...opts, unit: units[i].unit, factor: units[i].factor, barcode: units[i].barcode || null, unitChosen: true, unitPriceId: units[i].price_id || null }),
   });
 }
 
@@ -434,7 +457,7 @@ function handleScan(raw) {
   }
 
   const hit = state.byBarcode.get(term);
-  if (hit) return addToCart(hit.product, { quantity, unit: hit.unit, factor: hit.factor, barcode: term });
+  if (hit) return addToCart(hit.product, { quantity, unit: hit.unit, factor: hit.factor, barcode: term, unitPriceId: hit.priceId || undefined });
   const byCode = state.byCode.get(term) || state.byCode.get(term.padStart(8, '0'));
   if (byCode) return addToCart(byCode, { quantity });
 
@@ -500,7 +523,7 @@ async function syncQueue() {
 async function boot() {
   state.config = (await window.pdv.read('config', {})) || {};
   const cached = await window.pdv.read('catalog', null);
-  if (cached?.items) { indexCatalog(cached.items); state.catalogAt = cached.at; state.priceTables = cached.price_tables || []; }
+  if (cached?.items) { indexCatalog(cached.items); state.catalogAt = cached.at; state.priceTables = cached.price_tables || []; state.defaultPriceId = Number(cached.default_price_id) || 1; }
   state.queue = (await window.pdv.read('queue', [])) || [];
   state.history = (await window.pdv.read('history', [])) || [];
   state.favorites = (await window.pdv.read('favorites', {})) || {};
@@ -680,7 +703,7 @@ function viewSale() {
 
   const rows = state.cart.map((it, i) => `
     <div class="row ${i === state.selected ? 'sel' : ''}" data-row="${i}"><span class="n">${i + 1}</span>${thumb(it)}
-      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${it.price_id ? ` · <em class="ptag">${icon('tag', 11)} ${esc(priceTableName(it.price_id))}</em>` : (customerPriceId() && !(state.parkedMeta && it.added_at < state.parkedMeta.reopened_at) ? ' · <em class="ptag off">Preço padrão (fora da tabela)</em>' : '')}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
+      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${it.price_id ? ` · <em class="ptag">${icon('tag', 11)} ${esc(priceTableName(it.price_id))}${it.unit_price_id && Number(it.unit_price_id) === Number(it.price_id) ? ' (da unidade)' : ''}</em>` : (customerPriceId() && !(state.parkedMeta && it.added_at < state.parkedMeta.reopened_at) ? ' · <em class="ptag off">Preço padrão (fora da tabela)</em>' : '')}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
       <div class="qty"><i data-dec="${i}">${icon('minus', 14)}</i><b>${num(it.quantity)}</b><i data-inc="${i}">${icon('plus', 14)}</i></div>
       <span class="un">${money(it.unit_price)}</span>
       ${it.discount ? `<span class="dsc">− ${money(it.discount)}</span>` : '<span class="mut">—</span>'}

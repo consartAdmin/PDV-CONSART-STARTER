@@ -69,6 +69,12 @@ preço padrão (a linha mostra "Preço padrão (fora da tabela)"). Tirar o clien
 padrão. Numa venda salva reaberta, os itens incluídos antes mantêm o preço da época. Cada item
 enviado ao ERP leva `price_id` (null = preço padrão); o ERP grava o `unit_price` recebido.
 
+**Unidade com tabela de preço (PDV 1.19.0).** No ERP, Produtos > Unidades pode vincular uma
+unidade/código de barras a uma tabela (`productsBarCode.price_id`). O catálogo leva esse vínculo
+em `barcodes[].price_id`. Ao vender essa unidade (bipando o código de barras ou escolhendo a
+unidade), o caixa usa o preço dessa tabela vezes o fator, seja qual for a tabela do cliente; a
+linha mostra "X (da unidade)". Sem preço nessa tabela, segue a regra do cliente/padrão.
+
 ### Salvar venda com cliente do ERP e datas das inclusões (PDV 1.10.0)
 
 `GET /clientes?q=` busca clientes por nome, nome fantasia, CPF/CNPJ (só dígitos) ou código e
