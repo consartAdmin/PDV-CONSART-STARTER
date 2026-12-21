@@ -11,7 +11,8 @@ import { getPriceTablesInfo, loadProductPrices } from './pdvStarterPrices.reposi
  * sem internet. Preço = tabela de preço única (SINGLE_PRICE_ID), como no
  * app mobile de produtos. Com várias tabelas de preço, cada produto leva também
  * `prices` ({ price_id: preço }) e a resposta leva `price_tables`: o caixa usa
- * a tabela do cliente escolhido na venda.
+ * a tabela do cliente escolhido na venda. Unidade com tabela vinculada
+ * (barcodes[].price_id) usa o preço dessa tabela, seja qual for o cliente.
  */
 export async function listCatalog({ limit = 2000, offset = 0 } = {}) {
   const lim = Math.min(Math.max(Number(limit) || 2000, 1), 5000);
@@ -37,7 +38,9 @@ export async function listCatalog({ limit = 2000, offset = 0 } = {}) {
                'barcode', b.barcode,
                'unit', COALESCE(b.unit, 'UN'),
                'factor', COALESCE(b.fator, 1),
-               'standard', COALESCE(b.standard, false)
+               'standard', COALESCE(b.standard, false),
+               -- Tabela de preço vinculada à unidade (Produtos > Unidades); null = regra normal
+               'price_id', NULLIF(to_jsonb(b)->>'price_id', '')::int
              ) ORDER BY b.standard DESC NULLS LAST, b.barcode_id) AS barcodes
         FROM public."productsBarCode" b
        WHERE b.product_code = p.product_code
