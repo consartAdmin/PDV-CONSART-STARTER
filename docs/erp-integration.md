@@ -51,6 +51,24 @@ entra no caixa normalmente, mas nunca emite NFC-e para ela (`POST /vendas/:uuid/
 O resumo do caixa traz `indicators.non_fiscal`. O botão só fica ativo quando `GET /config`
 responde `features.non_fiscal: true`, então o ERP precisa ser atualizado antes de usar.
 
+### Tabela de preço do cliente (PDV 1.18.0)
+
+O cadastro de clientes do ERP vincula cada cliente a uma tabela de preço
+(`customerPriceTables`: `customer_id` → `price_id` de `prices`). Com `PRODUCT_PRICE_MODE`
+diferente de `SINGLE` e mais de uma tabela ativa:
+
+- `GET /catalogo` traz `price_tables: [{ price_id, name }]` e, em cada produto,
+  `prices: { "<price_id>": preço }` das tabelas ativas além da padrão (`sale_price` continua sendo
+  a tabela 1). O caixa guarda tudo no PC e continua vendendo sem internet.
+- `GET /clientes` traz `price_id` e `price_table_name` de cada cliente.
+- `GET /config` anuncia `features.price_tables: true`.
+
+Ao escolher o cliente (F5 ou Salvar venda), o caixa troca os preços da venda para a tabela dele
+e mostra "Tabela de preço: X" no quadro do cliente. Produto fora da tabela do cliente fica com o
+preço padrão (a linha mostra "Preço padrão (fora da tabela)"). Tirar o cliente volta ao preço
+padrão. Numa venda salva reaberta, os itens incluídos antes mantêm o preço da época. Cada item
+enviado ao ERP leva `price_id` (null = preço padrão); o ERP grava o `unit_price` recebido.
+
 ### Salvar venda com cliente do ERP e datas das inclusões (PDV 1.10.0)
 
 `GET /clientes?q=` busca clientes por nome, nome fantasia, CPF/CNPJ (só dígitos) ou código e

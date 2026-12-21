@@ -4,11 +4,14 @@
 
 import pool from '../../config/db.js';
 import { SINGLE_PRICE_ID } from '../productsPrices/productsPrices.single.js';
+import { getPriceTablesInfo, loadProductPrices } from './pdvStarterPrices.repository.js';
 
 /*
  * O caixa baixa o catálogo inteiro em páginas e guarda no PC, para vender
  * sem internet. Preço = tabela de preço única (SINGLE_PRICE_ID), como no
- * app mobile de produtos.
+ * app mobile de produtos. Com várias tabelas de preço, cada produto leva também
+ * `prices` ({ price_id: preço }) e a resposta leva `price_tables`: o caixa usa
+ * a tabela do cliente escolhido na venda.
  */
 export async function listCatalog({ limit = 2000, offset = 0 } = {}) {
   const lim = Math.min(Math.max(Number(limit) || 2000, 1), 5000);
@@ -60,14 +63,18 @@ export async function listCatalog({ limit = 2000, offset = 0 } = {}) {
     `SELECT COUNT(*)::int AS total FROM public.products WHERE COALESCE(is_active, true) = true`,
   );
 
-  const grades = await loadGrades(rows.map((r) => r.product_code));
+  const codes = rows.map((r) => r.product_code);
+  const [grades, prices, priceInfo] = await Promise.all([loadGrades(codes), loadProductPrices(codes), getPriceTablesInfo()]);
 
   return {
     items: rows.map((r) => ({
       ...r,
       unit: r.barcodes?.find((b) => b.standard)?.unit || r.barcodes?.[0]?.unit || 'UN',
       grades: grades.get(String(r.product_code).trim()) || [],
+      ...(priceInfo.enabled ? { prices: prices.get(String(r.product_code)) || {} } : {}),
     })),
+    price_tables: priceInfo.enabled ? priceInfo.tables : [],
+    default_price_id: priceInfo.default_price_id,
     total: countRows[0]?.total ?? rows.length,
     limit: lim,
     offset: off,

@@ -3,6 +3,7 @@
 // ╚════════════════════════════════════════════════════════════════════╝
 
 import pool from '../../config/db.js';
+import { loadCustomerPriceTables } from './pdvStarterPrices.repository.js';
 
 /*
  * O caixa busca clientes do ERP ao salvar uma venda para concluir depois.
@@ -20,6 +21,14 @@ const COLUMN_CANDIDATES = {
   phone: ['mobile_number', 'cellphone', 'mobile', 'whatsapp', 'celular'],
   landline: ['phone_number', 'phone', 'telefone', 'fone'],
   city: ['city', 'cidade', 'municipio'],
+  // Endereço (preenche a entrega a domicílio do F8 no caixa)
+  zip: ['postal_code', 'zip_code', 'zipcode', 'cep'],
+  streetType: ['street_type', 'tipo_logradouro', 'logradouro_tipo'],
+  street: ['street_name', 'street', 'logradouro', 'address', 'endereco'],
+  number: ['street_number', 'address_number', 'numero'],
+  complement: ['address_complement', 'complement', 'complemento'],
+  district: ['neighborhood', 'district', 'bairro'],
+  state: ['state', 'uf', 'estado'],
   active: ['is_active', 'active', 'ativo'],
 };
 
@@ -82,19 +91,34 @@ export async function searchCustomers({ q, limit = 20 } = {}) {
 
   const { rows } = await pool.query(
     `SELECT ${col('id')} AS id, ${nameExpr} AS name, ${col('tradeName')} AS trade_name,
-            ${docExpr} AS doc, COALESCE(NULLIF(TRIM(${col('phone')}::text), ''), ${col('landline')}::text) AS phone, ${col('city')} AS city
+            ${docExpr} AS doc, COALESCE(NULLIF(TRIM(${col('phone')}::text), ''), ${col('landline')}::text) AS phone, ${col('city')} AS city,
+            ${col('zip')} AS zip, ${col('streetType')} AS street_type, ${col('street')} AS street, ${col('number')} AS number,
+            ${col('complement')} AS complement, ${col('district')} AS district, ${col('state')} AS state
        FROM ${table} t
       WHERE (${where.join(' OR ')}) ${active}
       ORDER BY ${nameExpr} ASC
       LIMIT $${params.length}`,
     params,
   );
+  // Tabela de preço do cadastro do cliente (o caixa troca os preços da venda)
+  const tables = await loadCustomerPriceTables(rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id == null ? null : String(r.id),
+    price_id: tables.get(String(r.id))?.price_id ?? null,
+    price_table_name: tables.get(String(r.id))?.price_table_name ?? null,
     name: String(r.name || '').trim(),
     trade_name: r.trade_name ? String(r.trade_name).trim() : null,
     doc: r.doc || null,
     phone: r.phone ? String(r.phone).trim() : null,
     city: r.city ? String(r.city).trim() : null,
+    zip: r.zip ? String(r.zip).replace(/\D/g, '') : null,
+    street: [r.street_type, r.street].map((v) => String(v ?? '').trim()).filter(Boolean)
+      // "RUA" + "RUA DAS FLORES" não repete o tipo
+      .filter((v, i, a) => !(i === 0 && a[1] && a[1].toUpperCase().startsWith(v.toUpperCase())))
+      .join(' ') || null,
+    number: r.number ? String(r.number).trim() : null,
+    complement: r.complement ? String(r.complement).trim() : null,
+    district: r.district ? String(r.district).trim() : null,
+    state: r.state ? String(r.state).trim().toUpperCase().slice(0, 2) : null,
   }));
 }
