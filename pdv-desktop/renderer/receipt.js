@@ -6,6 +6,20 @@ function receiptMoney(v) {
   return Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/* Produto vendido em quilo: quantidade fracionada (0,350), sempre com 3 casas. */
+const KG_UNITS = new Set(['KG', 'KGS', 'KILO', 'KILOS', 'QUILO', 'QUILOS', 'QUILOGRAMA', 'QUILOGRAMAS']);
+const isKg = (unit) => KG_UNITS.has(String(unit || '').trim().toUpperCase().replace(/\.+$/, ''));
+
+/* Valor da linha em centavos: mesma conta do ERP e da NFC-e, que arredondam item por item. */
+const lineGross = (it) => Math.round((Number(it.quantity || 0) * Number(it.unit_price || 0) + Number.EPSILON) * 100) / 100;
+
+/* Total de unidades: item em quilo conta como 1. */
+const countUnits = (items) => Math.round(items.reduce((s, it) => s + (isKg(it.unit) ? 1 : Number(it.quantity || 0)), 0) * 1000) / 1000;
+
+function receiptQty(it) {
+  return Number(it.quantity || 0).toLocaleString('pt-BR', { minimumFractionDigits: isKg(it.unit) ? 3 : 2, maximumFractionDigits: 3 });
+}
+
 function receiptEsc(s) {
   return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
@@ -66,9 +80,9 @@ function receiptDelivery(sale) {
 function buildReceiptHtml(sale, config, nfceEnabled = false) {
   const lines = sale.items.map((it, i) => `
     <tr><td colspan="3">${String(i + 1).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
-    <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
+    <tr><td>${receiptQty(it)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
         <td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
-        <td class="r">${receiptMoney(it.quantity * it.unit_price - (it.discount || 0))}</td></tr>`).join('');
+        <td class="r">${receiptMoney(lineGross(it) - (it.discount || 0))}</td></tr>`).join('');
   const pays = sale.payments.map((p) => `<tr><td>${receiptEsc(p.label || p.method)}</td><td class="r">${receiptMoney(p.amount)}</td></tr>`).join('');
   const when = new Date(sale.sold_at).toLocaleString('pt-BR');
 
@@ -112,8 +126,8 @@ function buildDanfceHtml(sale, nfce, issuer, config) {
   const homolog = nfce.environment !== 'producao';
   const items = sale.items.map((it, i) => `
     <tr><td colspan="3">${String(i + 1).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
-    <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td><td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
-        <td class="r">${receiptMoney(it.quantity * it.unit_price - (it.discount || 0))}</td></tr>`).join('');
+    <tr><td>${receiptQty(it)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td><td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
+        <td class="r">${receiptMoney(lineGross(it) - (it.discount || 0))}</td></tr>`).join('');
   const qty = sale.items.length;
   const pays = sale.payments.map((p) => `<tr><td>${receiptEsc(PAY_LABEL[p.method] || p.label || p.method)}</td><td class="r">${receiptMoney(p.amount)}</td></tr>`).join('');
   const issued = nfce.issued_at ? new Date(nfce.issued_at).toLocaleString('pt-BR') : new Date(sale.sold_at).toLocaleString('pt-BR');
@@ -157,12 +171,12 @@ function buildDanfceHtml(sale, nfce, issuer, config) {
 function buildNonFiscalHtml(sale, config) {
   const lines = sale.items.map((it, i) => `
     <tr><td colspan="3">${String(i + 1).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
-    <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
+    <tr><td>${receiptQty(it)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
         <td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
-        <td class="r">${receiptMoney(it.quantity * it.unit_price - (it.discount || 0))}</td></tr>`).join('');
+        <td class="r">${receiptMoney(lineGross(it) - (it.discount || 0))}</td></tr>`).join('');
   const pays = sale.payments.map((p) => `<tr><td>${receiptEsc(PAY_LABEL[p.method] || p.label || p.method)}</td><td class="r">${receiptMoney(p.amount)}</td></tr>`).join('');
   const when = new Date(sale.sold_at).toLocaleString('pt-BR');
-  const qtd = sale.items.reduce((s, it) => s + Number(it.quantity), 0);
+  const qtd = countUnits(sale.items);
   return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}
     .box { border: 1.5px solid #000; padding: 4px 0; margin: 6px 0; text-align: center }
     .box b { display: block; font-size: 1.27em; letter-spacing: .5px }</style></head><body>
@@ -219,7 +233,7 @@ function buildClosingHtml(summary, counted, config) {
  */
 function buildParkedReceiptHtml(p, config) {
   const at = (d) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
-  const lineTotal = (it) => Number(it.quantity) * Number(it.unit_price) - Number(it.discount || 0);
+  const lineTotal = (it) => lineGross(it) - Number(it.discount || 0);
   const saves = Array.isArray(p.saves) && p.saves.length ? p.saves : [{ at: p.saved_at }];
   const groups = new Map();
   for (const it of p.cart) {
@@ -236,15 +250,15 @@ function buildParkedReceiptHtml(p, config) {
     return `<tr><td colspan="3" class="b" style="padding-top:4px">${isNew ? '&gt;&gt; ' : ''}Incluído em ${at(g.when)}${isNew ? ' (NOVO)' : ''}</td></tr>
       ${g.items.map((it) => { n += 1; return `
       <tr><td colspan="3">${String(n).padStart(3, '0')} ${receiptEsc(it.product_code)} ${receiptEsc(it.description)}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
-      <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
+      <tr><td>${receiptQty(it)} ${receiptEsc(it.unit)} x ${receiptMoney(it.unit_price)}</td>
           <td class="r">${it.discount ? '-' + receiptMoney(it.discount) : ''}</td>
           <td class="r">${receiptMoney(lineTotal(it))}</td></tr>`; }).join('')}
       <tr><td colspan="2" class="sm">Subtotal desta inclusão</td><td class="r sm">${receiptMoney(sub)}</td></tr>`;
   }).join('');
-  const subtotal = p.cart.reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
+  const subtotal = p.cart.reduce((s, it) => s + lineGross(it), 0);
   const itemDisc = p.cart.reduce((s, it) => s + Number(it.discount || 0), 0);
   const disc = itemDisc + Number(p.saleDiscount || 0);
-  const qtd = p.cart.reduce((s, it) => s + Number(it.quantity), 0);
+  const qtd = countUnits(p.cart);
   const c = p.customer || {};
   return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}
     .box { border: 1.5px solid #000; padding: 4px 0; margin: 6px 0; text-align: center }
@@ -397,7 +411,7 @@ function buildReturnHtml(sale, ret, config) {
   const homolog = nfe && nfe.environment !== 'producao';
   const lines = (ret.items || []).map((it) => `
     <tr><td colspan="2">${receiptEsc(it.product_code)} ${receiptEsc(it.description || '')}${it.grade_name ? ` - ${receiptEsc(it.grade_name)}` : ''}</td></tr>
-    <tr><td>${receiptMoney(it.quantity)} ${receiptEsc(it.unit || 'UN')} x ${receiptMoney(it.unit_price)}</td><td class="r">${receiptMoney(it.total)}</td></tr>`).join('');
+    <tr><td>${receiptQty(it)} ${receiptEsc(it.unit || 'UN')} x ${receiptMoney(it.unit_price)}</td><td class="r">${receiptMoney(it.total)}</td></tr>`).join('');
   const doc = String(ret.customer_doc || '').replace(/\D/g, '');
   const n = sale.nfce || {};
   return `<!doctype html><html><head><meta charset="utf-8"><style>${receiptCss(config)}

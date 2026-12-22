@@ -284,3 +284,6 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 /* Tabela de preço do cliente (1.18.0) */
 .cust .ctab{display:flex;align-items:center;gap:4px;margin-top:3px;font-size:11.5px;color:#15803d}.cust .ctab b{display:inline;font-size:11.5px}
 .ptag{font-style:normal;font-weight:600;color:#15803d;display:inline-flex;align-items:center;gap:3px}.ptag.off{color:#b45309;font-weight:500}
+/* Peso em quilo */
+.kgt{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;color:#475569}.kgt b{font-size:22px;color:#15803d}
+.stp .kgi{width:64px;border:0;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:5px 0;text-align:center;font:inherit;font-weight:700;color:#0f172a;outline:none}

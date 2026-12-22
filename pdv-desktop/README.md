@@ -28,7 +28,7 @@ App Electron da frente de caixa (PDV) ligado ao Consart ERP (backend da BH3, rot
 | Tecla | Ação |
 | --- | --- |
 | F2 | Buscar produto |
-| F3 | Quantidade do item selecionado |
+| F3 | Quantidade do item selecionado (KG aceita fração: 0,350) |
 | F4 | Desconto (item ou venda, valor ou %) |
 | F5 | CPF/CNPJ na nota |
 | F6 / F7 | Sangria / Suprimento |

@@ -53,6 +53,8 @@ const state = {
 const $ = (sel) => document.querySelector(sel);
 const money = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const num = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+/* Quantidade na tela: KG com 3 casas (0,350) */
+const qtyText = (it) => (isKg(it.unit) ? Number(it.quantity || 0).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : num(it.quantity));
 const round2 = (v) => Math.round(Number(v || 0) * 100) / 100;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (d) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -265,7 +267,7 @@ function applyCustomerPrices() {
     if (price === it.unit_price && (p.price_id || null) === (it.price_id || null)) continue;
     it.unit_price = price;
     it.price_id = p.price_id;
-    it.discount = Math.min(it.discount || 0, round2(it.quantity * price));
+    it.discount = Math.min(it.discount || 0, lineGross({ quantity: it.quantity, unit_price: price }));
     changed++;
   }
   return changed;
@@ -299,23 +301,23 @@ function searchCatalog(term) {
 
 /* ── Venda (carrinho) ──────────────────────────────────────────────── */
 function cartTotals() {
-  const subtotal = round2(state.cart.reduce((s, it) => s + it.quantity * it.unit_price, 0));
+  const subtotal = round2(state.cart.reduce((s, it) => s + lineGross(it), 0));
   const itemDiscounts = round2(state.cart.reduce((s, it) => s + (it.discount || 0), 0));
   const discountTotal = round2(itemDiscounts + state.saleDiscount);
-  const units = state.cart.reduce((s, it) => s + it.quantity, 0);
+  const units = countUnits(state.cart);
   const freight = round2(state.freight?.value || 0);
   return { subtotal, itemDiscounts, discountTotal, freight, total: round2(subtotal - discountTotal + freight), units };
 }
 
-function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, grade, unitChosen = false, unitPriceId } = {}) {
+function addToCart(product, { quantity = 1, qtyGiven = false, unit, factor = 1, barcode = null, grade, unitChosen = false, unitPriceId } = {}) {
   if (!product) return;
   // Digitou o código (sem código de barras): com mais de uma unidade em productsBarCode, o operador escolhe.
   // Pelo código de barras a unidade já vem dele.
   const units = productUnits(product);
-  if (!barcode && !unit && !unitChosen && units.length > 1) return showUnitPicker(product, { quantity, grade });
+  if (!barcode && !unit && !unitChosen && units.length > 1) return showUnitPicker(product, { quantity, qtyGiven, grade });
   // Produto com grade (cor, tamanho…): o operador escolhe a grade antes de entrar no carrinho
   const grades = Array.isArray(product.grades) ? product.grades : [];
-  if (grades.length && !grade) return showGradePicker(product, { quantity, unit, factor, barcode, unitChosen: true });
+  if (grades.length && !grade) return showGradePicker(product, { quantity, qtyGiven, unit, factor, barcode, unitChosen: true });
 
   const u = unit || product.unit || 'UN';
   // Tabela vinculada à unidade (pelo código de barras bipado ou pela unidade + fator)
@@ -324,6 +326,13 @@ function addToCart(product, { quantity = 1, unit, factor = 1, barcode = null, gr
   }
   const chosen = priceFor(product, customerPriceId(), unitPriceId);
   const price = round2(chosen.price * factor);
+  // Produto em quilo: pergunta o peso (0,350), menos quando já veio na busca (0,350*código)
+  if (isKg(u) && !qtyGiven) {
+    return showWeight({
+      product, unit: u, price,
+      onOk: (kg) => addToCart(product, { quantity: kg, qtyGiven: true, unit: u, factor, barcode, grade, unitChosen: true, unitPriceId }),
+    });
+  }
   const gradeId = grade?.product_grade_id || null;
   const existing = state.cart.findIndex((it) => it.product_code === product.product_code && it.unit === u
     && Number(it.unit_factor || 1) === Number(factor || 1) && (it.product_grade_id || null) === gradeId && !it.discount
@@ -452,18 +461,19 @@ function handleScan(raw) {
   let quantity = 1;
   const mult = term.match(/^(\d+(?:[.,]\d+)?)\s*\*\s*(.+)$/);
   if (mult) {
-    quantity = Number(mult[1].replace(',', '.')) || 1;
+    quantity = Math.round((Number(mult[1].replace(',', '.')) || 1) * 1000) / 1000 || 1;
     term = mult[2].trim();
   }
 
   const hit = state.byBarcode.get(term);
-  if (hit) return addToCart(hit.product, { quantity, unit: hit.unit, factor: hit.factor, barcode: term, unitPriceId: hit.priceId || undefined });
+  if (hit) return addToCart(hit.product, { quantity, qtyGiven: Boolean(mult), unit: hit.unit, factor: hit.factor, barcode: term, unitPriceId: hit.priceId || undefined });
   const byCode = state.byCode.get(term) || state.byCode.get(term.padStart(8, '0'));
-  if (byCode) return addToCart(byCode, { quantity });
+  if (byCode) return addToCart(byCode, { quantity, qtyGiven: Boolean(mult) });
 
   state.results = searchCatalog(term);
   state.resultIndex = 0;
   state.pendingQty = quantity;
+  state.pendingQtyGiven = Boolean(mult);
   if (!state.results.length) toast(`Nenhum produto encontrado para "${term}".`, 'err');
   render();
 }
@@ -692,7 +702,7 @@ function searchBox() {
       <div class="res ${i === state.resultIndex ? 'on' : ''}" data-res="${i}">${thumb(p)}
         <div class="pd"><b>${esc(p.description)}</b><span>Cód. ${esc(p.product_code)}${p.barcodes?.[0] ? ` · EAN ${esc(p.barcodes[0].barcode)}` : ''}</span></div>
         <span class="stk">${p.grades?.length ? `${p.grades.length} grade${p.grades.length > 1 ? 's' : ''}<br>` : ''}Estoque ${num(p.stock_qty)}</span><span class="pr">${money(priceFor(p).price)}</span></div>`).join('')}</div>` : '';
-  return `<div class="srch">${icon('scan', 22, '#16a34a')}<input id="scan" autocomplete="off" placeholder="Bipe o código de barras ou busque por nome, código ou EAN (3*código = quantidade 3)"><span class="kc">F2</span>${results}</div>`;
+  return `<div class="srch">${icon('scan', 22, '#16a34a')}<input id="scan" autocomplete="off" placeholder="Bipe o código de barras ou busque por nome, código ou EAN (3*código = quantidade 3; 0,350*código = 350 g)"><span class="kc">F2</span>${results}</div>`;
 }
 
 function viewSale() {
@@ -704,10 +714,10 @@ function viewSale() {
   const rows = state.cart.map((it, i) => `
     <div class="row ${i === state.selected ? 'sel' : ''}" data-row="${i}"><span class="n">${i + 1}</span>${thumb(it)}
       <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${it.price_id ? ` · <em class="ptag">${icon('tag', 11)} ${esc(priceTableName(it.price_id))}${it.unit_price_id && Number(it.unit_price_id) === Number(it.price_id) ? ' (da unidade)' : ''}</em>` : (customerPriceId() && !(state.parkedMeta && it.added_at < state.parkedMeta.reopened_at) ? ' · <em class="ptag off">Preço padrão (fora da tabela)</em>' : '')}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
-      <div class="qty"><i data-dec="${i}">${icon('minus', 14)}</i><b>${num(it.quantity)}</b><i data-inc="${i}">${icon('plus', 14)}</i></div>
+      <div class="qty"><i data-dec="${i}">${icon('minus', 14)}</i><b>${qtyText(it)}</b><i data-inc="${i}">${icon('plus', 14)}</i></div>
       <span class="un">${money(it.unit_price)}</span>
       ${it.discount ? `<span class="dsc">− ${money(it.discount)}</span>` : '<span class="mut">—</span>'}
-      <b class="tt">${money(it.quantity * it.unit_price - it.discount)}</b>
+      <b class="tt">${money(lineGross(it) - it.discount)}</b>
       <span class="rm" data-rm="${i}">${icon('trash', 16)}</span></div>`).join('');
 
   return `<main class="mn"><div class="lc">
@@ -796,7 +806,7 @@ function viewHistory() {
 // Vendas salvas: itens guardados neste PC para concluir (pagamento + NFC-e) depois.
 // A mesma venda pode ser aberta e salva de novo várias vezes no mês: cada item guarda
 // a data/hora em que entrou (added_at) e a venda guarda quando foi criada e cada vez que foi salva.
-const parkedTotal = (p) => round2(p.cart.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0) - (p.saleDiscount || 0) + (Number(p.freight) || 0));
+const parkedTotal = (p) => round2(p.cart.reduce((s, it) => s + lineGross(it) - (it.discount || 0), 0) - (p.saleDiscount || 0) + (Number(p.freight) || 0));
 
 /* Itens agrupados pelo momento em que foram incluídos (mesmo minuto = mesma inclusão), mais antigos primeiro. */
 function parkedBatches(p) {
@@ -811,8 +821,8 @@ function parkedBatches(p) {
 }
 
 function parkedDetail(p) {
-  return parkedBatches(p).map((g) => `<div class="pkb"><div class="pkh">${icon('clock', 13)} <b>${when(g.at)}</b><span class="mut">${g.items.length} produto(s) · ${money(g.items.reduce((s, it) => s + it.quantity * it.unit_price - (it.discount || 0), 0))}</span></div>
-    ${g.items.map((it) => `<div class="pki"><span>${num(it.quantity)} ${esc(it.unit)}</span><span class="pkd">${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</span><span class="mut">Cód. ${esc(it.product_code)}</span><b>${money(it.quantity * it.unit_price - (it.discount || 0))}</b></div>`).join('')}</div>`).join('');
+  return parkedBatches(p).map((g) => `<div class="pkb"><div class="pkh">${icon('clock', 13)} <b>${when(g.at)}</b><span class="mut">${g.items.length} produto(s) · ${money(g.items.reduce((s, it) => s + lineGross(it) - (it.discount || 0), 0))}</span></div>
+    ${g.items.map((it) => `<div class="pki"><span>${qtyText(it)} ${esc(it.unit)}</span><span class="pkd">${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</span><span class="mut">Cód. ${esc(it.product_code)}</span><b>${money(lineGross(it) - (it.discount || 0))}</b></div>`).join('')}</div>`).join('');
 }
 
 function viewParked() {
@@ -827,7 +837,7 @@ function viewParked() {
       <td style="white-space:nowrap">${when(p.saved_at)}${saves > 1 ? `<div class="mut" style="font-size:11px">Salva ${saves} vezes</div>` : ''}</td>
       <td><b>${esc(p.label || '—')}</b>${p.notes ? `<div class="mut" style="font-size:11px">${esc(p.notes)}</div>` : ''}</td>
       <td>${esc(p.customer?.name || '')}${p.customer?.doc ? `<div class="mut" style="font-size:11px">CPF/CNPJ ${esc(fmtDoc(p.customer.doc))}</div>` : (p.customer?.name ? '' : 'Consumidor final')}</td>
-      <td>${p.cart.length} produto(s) · ${num(p.cart.reduce((s, it) => s + it.quantity, 0))} un.<div><span class="lnk" data-pkopen="${esc(p.id)}">${open ? 'Ocultar itens' : 'Ver itens e datas'}</span></div></td>
+      <td>${p.cart.length} produto(s) · ${num(countUnits(p.cart))} un.<div><span class="lnk" data-pkopen="${esc(p.id)}">${open ? 'Ocultar itens' : 'Ver itens e datas'}</span></div></td>
       <td style="white-space:nowrap">${linkCell(p)}</td>
       <td>${esc(p.operator_name || '')}</td>
       <td class="r"><b>${money(parkedTotal(p))}</b></td>
@@ -1315,14 +1325,16 @@ function bindClosing() {
 
 function pickResult(i) {
   const p = state.results[i];
-  if (p) addToCart(p, { quantity: state.pendingQty || 1 });
+  if (p) addToCart(p, { quantity: state.pendingQty || 1, qtyGiven: Boolean(state.pendingQtyGiven) });
   state.pendingQty = 1;
+  state.pendingQtyGiven = false;
 }
 
 function changeQty(i, delta) {
   const it = state.cart[i];
   if (!it) return;
-  it.quantity = Math.round((it.quantity + delta) * 1000) / 1000;
+  // KG: + e − mudam 100 g por vez
+  it.quantity = Math.round((it.quantity + delta * (isKg(it.unit) ? 0.1 : 1)) * 1000) / 1000;
   if (it.quantity <= 0) return removeItem(i);
   state.selected = i;
   render();
@@ -1494,16 +1506,56 @@ function simpleForm({ title, sub, fields, okLabel, onOk, width }) {
   });
 }
 
+/* "0,350", "0.350" ou "1.234,5" → número com 3 casas; inválido → NaN */
+function parseQty(value) {
+  let s = String(value ?? '').replace(/\s|kg/gi, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = s ? Number(s) : NaN;
+  return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : NaN;
+}
+
+/* Peso do produto em quilo, com o valor calculado enquanto digita. */
+function showWeight({ product, unit, price, value = '', okLabel = 'Adicionar', onOk }) {
+  simpleForm({
+    title: `Peso em ${esc(unit)}`,
+    sub: `${esc(product.description)} · ${money(price)} por ${esc(unit)}`,
+    fields: `<label>Peso (ex.: 0,350 = 350 gramas)</label><div class="in"><input name="q" id="kgq" inputmode="decimal" autocomplete="off" placeholder="0,000" value="${esc(value)}"><span class="mut">${esc(unit)}</span></div>
+      <div class="kgt"><span id="kgg"></span><b id="kgv"></b></div>`,
+    okLabel,
+    width: 460,
+    onOk: ({ q }) => {
+      const kg = parseQty(q);
+      if (!(kg > 0)) return 'Informe o peso. Ex.: 0,350 para 350 gramas.';
+      closeModal();
+      onOk(kg);
+      return null;
+    },
+  });
+  const show = () => {
+    const kg = parseQty($('#kgq').value);
+    $('#kgg').textContent = kg > 0 ? (kg < 1 ? `${num(kg * 1000)} g` : `${num(kg)} ${unit}`) : 'Total';
+    $('#kgv').textContent = money(kg > 0 ? lineGross({ quantity: kg, unit_price: price }) : 0);
+  };
+  $('#kgq').addEventListener('input', show);
+  show();
+}
+
 function showQuantity() {
   const it = state.cart[state.selected];
   if (!it) return toast('Selecione um item (setas ↑ ↓) para mudar a quantidade.');
+  if (isKg(it.unit)) {
+    return showWeight({
+      product: it, unit: it.unit, price: it.unit_price, value: qtyText(it).replace(/\./g, ''), okLabel: 'Aplicar',
+      onOk: (kg) => { it.quantity = kg; render(); },
+    });
+  }
   simpleForm({
     title: 'Quantidade',
     sub: esc(it.description),
-    fields: `<label>Nova quantidade (${esc(it.unit)})</label><div class="in"><input name="q" value="${num(it.quantity)}"></div>`,
+    fields: `<label>Nova quantidade (${esc(it.unit)})</label><div class="in"><input name="q" value="${num(it.quantity).replace(/\./g, '')}"></div>`,
     okLabel: 'Aplicar',
     onOk: ({ q }) => {
-      const v = Number(String(q).replace(',', '.'));
+      const v = parseQty(q);
       if (!(v > 0)) return 'Informe uma quantidade maior que zero.';
       it.quantity = Math.round(v * 1000) / 1000;
       closeModal();
@@ -1529,7 +1581,7 @@ function showDiscount() {
       const value = parseMoney(raw);
       if (!(value >= 0)) return 'Valor inválido.';
       if (target === 'item' && it) {
-        const gross = it.quantity * it.unit_price;
+        const gross = lineGross(it);
         const d = round2(isPct ? gross * value / 100 : value);
         if (d > gross) return 'Desconto maior que o valor do item.';
         it.discount = d;
