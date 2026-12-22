@@ -6,18 +6,28 @@ function receiptMoney(v) {
   return Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/* Produto vendido em quilo: quantidade fracionada (0,350), sempre com 3 casas. */
+/*
+ * Unidade fracionada (0,350), sempre com 3 casas: vem da caixa "Fracionada" do cadastro de
+ * Unidades do ERP, junto com o catálogo (unit_fractions: { KG: true, UN: false }).
+ * Unidade fora da lista, ou ERP antigo que não manda a lista: só o quilo é fracionado.
+ */
 const KG_UNITS = new Set(['KG', 'KGS', 'KILO', 'KILOS', 'QUILO', 'QUILOS', 'QUILOGRAMA', 'QUILOGRAMAS']);
-const isKg = (unit) => KG_UNITS.has(String(unit || '').trim().toUpperCase().replace(/\.+$/, ''));
+const unitKey = (unit) => String(unit || '').trim().toUpperCase();
+const isKg = (unit) => KG_UNITS.has(unitKey(unit).replace(/\.+$/, ''));
+let unitFractions = {};
+const setUnitFractions = (map) => { unitFractions = map && typeof map === 'object' ? map : {}; };
+const isFractional = (unit) => unitFractions[unitKey(unit)] ?? isKg(unit);
+/* Unidade marcada no ERP para vender só inteiro: recusa 0,5 */
+const wholeOnly = (unit) => unitFractions[unitKey(unit)] === false;
 
 /* Valor da linha em centavos: mesma conta do ERP e da NFC-e, que arredondam item por item. */
 const lineGross = (it) => Math.round((Number(it.quantity || 0) * Number(it.unit_price || 0) + Number.EPSILON) * 100) / 100;
 
-/* Total de unidades: item em quilo conta como 1. */
-const countUnits = (items) => Math.round(items.reduce((s, it) => s + (isKg(it.unit) ? 1 : Number(it.quantity || 0)), 0) * 1000) / 1000;
+/* Total de unidades: item fracionado (0,350 KG) conta como 1. */
+const countUnits = (items) => Math.round(items.reduce((s, it) => s + (isFractional(it.unit) ? 1 : Number(it.quantity || 0)), 0) * 1000) / 1000;
 
 function receiptQty(it) {
-  return Number(it.quantity || 0).toLocaleString('pt-BR', { minimumFractionDigits: isKg(it.unit) ? 3 : 2, maximumFractionDigits: 3 });
+  return Number(it.quantity || 0).toLocaleString('pt-BR', { minimumFractionDigits: isFractional(it.unit) ? 3 : 2, maximumFractionDigits: 3 });
 }
 
 function receiptEsc(s) {

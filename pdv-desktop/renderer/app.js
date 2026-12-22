@@ -53,8 +53,8 @@ const state = {
 const $ = (sel) => document.querySelector(sel);
 const money = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const num = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
-/* Quantidade na tela: KG com 3 casas (0,350) */
-const qtyText = (it) => (isKg(it.unit) ? Number(it.quantity || 0).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : num(it.quantity));
+/* Quantidade na tela: unidade fracionada com 3 casas (0,350) */
+const qtyText = (it) => (isFractional(it.unit) ? Number(it.quantity || 0).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : num(it.quantity));
 const round2 = (v) => Math.round(Number(v || 0) * 100) / 100;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (d) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -210,20 +210,23 @@ function indexCatalog(items) {
 async function refreshCatalog() {
   const all = [];
   let priceTables = [];
+  let fractions = null;
   for (let offset = 0; ; offset += CATALOG_PAGE) {
     const res = await api('GET', `/api/pdv/catalogo?limit=${CATALOG_PAGE}&offset=${offset}`);
     if (!res.ok) { state.catalogError = apiErrorText(res, 'Não foi possível baixar o catálogo'); return false; }
     if (!offset) {
       priceTables = Array.isArray(res.data.price_tables) ? res.data.price_tables : [];
       state.defaultPriceId = Number(res.data.default_price_id) || 1;
+      fractions = res.data.unit_fractions || null;
     }
     all.push(...res.data.items);
     if (res.data.items.length < CATALOG_PAGE || all.length >= res.data.total) break;
   }
   indexCatalog(all);
+  setUnitFractions(fractions);
   state.priceTables = priceTables;
   state.catalogAt = new Date().toISOString();
-  await window.pdv.write('catalog', { at: state.catalogAt, items: all, price_tables: priceTables, default_price_id: state.defaultPriceId });
+  await window.pdv.write('catalog', { at: state.catalogAt, items: all, price_tables: priceTables, default_price_id: state.defaultPriceId, unit_fractions: fractions });
   return true;
 }
 
@@ -326,8 +329,9 @@ function addToCart(product, { quantity = 1, qtyGiven = false, unit, factor = 1, 
   }
   const chosen = priceFor(product, customerPriceId(), unitPriceId);
   const price = round2(chosen.price * factor);
-  // Produto em quilo: pergunta o peso (0,350), menos quando já veio na busca (0,350*código)
-  if (isKg(u) && !qtyGiven) {
+  if (wholeOnly(u) && !Number.isInteger(quantity)) return toast(wholeOnlyMessage(u), 'err');
+  // Unidade fracionada: pergunta o peso/quantidade (0,350), menos quando já veio na busca (0,350*código)
+  if (isFractional(u) && !qtyGiven) {
     return showWeight({
       product, unit: u, price,
       onOk: (kg) => addToCart(product, { quantity: kg, qtyGiven: true, unit: u, factor, barcode, grade, unitChosen: true, unitPriceId }),
@@ -364,6 +368,8 @@ function addToCart(product, { quantity = 1, qtyGiven = false, unit, factor = 1, 
   state.results = [];
   render();
 }
+
+const wholeOnlyMessage = (unit) => `A unidade ${String(unit).toUpperCase()} só aceita quantidade inteira.`;
 
 const gradeLabel = (g) => String(g?.grade || g?.description || '').trim();
 
@@ -533,7 +539,7 @@ async function syncQueue() {
 async function boot() {
   state.config = (await window.pdv.read('config', {})) || {};
   const cached = await window.pdv.read('catalog', null);
-  if (cached?.items) { indexCatalog(cached.items); state.catalogAt = cached.at; state.priceTables = cached.price_tables || []; state.defaultPriceId = Number(cached.default_price_id) || 1; }
+  if (cached?.items) { indexCatalog(cached.items); setUnitFractions(cached.unit_fractions); state.catalogAt = cached.at; state.priceTables = cached.price_tables || []; state.defaultPriceId = Number(cached.default_price_id) || 1; }
   state.queue = (await window.pdv.read('queue', [])) || [];
   state.history = (await window.pdv.read('history', [])) || [];
   state.favorites = (await window.pdv.read('favorites', {})) || {};
@@ -1333,8 +1339,8 @@ function pickResult(i) {
 function changeQty(i, delta) {
   const it = state.cart[i];
   if (!it) return;
-  // KG: + e − mudam 100 g por vez
-  it.quantity = Math.round((it.quantity + delta * (isKg(it.unit) ? 0.1 : 1)) * 1000) / 1000;
+  // Fracionada: + e − mudam 0,1 por vez (KG: 100 g)
+  it.quantity = Math.round((it.quantity + delta * (isFractional(it.unit) ? 0.1 : 1)) * 1000) / 1000;
   if (it.quantity <= 0) return removeItem(i);
   state.selected = i;
   render();
@@ -1514,18 +1520,19 @@ function parseQty(value) {
   return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : NaN;
 }
 
-/* Peso do produto em quilo, com o valor calculado enquanto digita. */
+/* Peso (quilo) ou quantidade (metro, litro...) da unidade fracionada, com o valor calculado enquanto digita. */
 function showWeight({ product, unit, price, value = '', okLabel = 'Adicionar', onOk }) {
+  const byWeight = isKg(unit);
   simpleForm({
-    title: `Peso em ${esc(unit)}`,
+    title: `${byWeight ? 'Peso' : 'Quantidade'} em ${esc(unit)}`,
     sub: `${esc(product.description)} · ${money(price)} por ${esc(unit)}`,
-    fields: `<label>Peso (ex.: 0,350 = 350 gramas)</label><div class="in"><input name="q" id="kgq" inputmode="decimal" autocomplete="off" placeholder="0,000" value="${esc(value)}"><span class="mut">${esc(unit)}</span></div>
+    fields: `<label>${byWeight ? 'Peso (ex.: 0,350 = 350 gramas)' : 'Quantidade (ex.: 1,5)'}</label><div class="in"><input name="q" id="kgq" inputmode="decimal" autocomplete="off" placeholder="0,000" value="${esc(value)}"><span class="mut">${esc(unit)}</span></div>
       <div class="kgt"><span id="kgg"></span><b id="kgv"></b></div>`,
     okLabel,
     width: 460,
     onOk: ({ q }) => {
       const kg = parseQty(q);
-      if (!(kg > 0)) return 'Informe o peso. Ex.: 0,350 para 350 gramas.';
+      if (!(kg > 0)) return byWeight ? 'Informe o peso. Ex.: 0,350 para 350 gramas.' : 'Informe a quantidade. Ex.: 1,5.';
       closeModal();
       onOk(kg);
       return null;
@@ -1533,7 +1540,7 @@ function showWeight({ product, unit, price, value = '', okLabel = 'Adicionar', o
   });
   const show = () => {
     const kg = parseQty($('#kgq').value);
-    $('#kgg').textContent = kg > 0 ? (kg < 1 ? `${num(kg * 1000)} g` : `${num(kg)} ${unit}`) : 'Total';
+    $('#kgg').textContent = kg > 0 ? (byWeight && kg < 1 ? `${num(kg * 1000)} g` : `${num(kg)} ${unit}`) : 'Total';
     $('#kgv').textContent = money(kg > 0 ? lineGross({ quantity: kg, unit_price: price }) : 0);
   };
   $('#kgq').addEventListener('input', show);
@@ -1543,7 +1550,7 @@ function showWeight({ product, unit, price, value = '', okLabel = 'Adicionar', o
 function showQuantity() {
   const it = state.cart[state.selected];
   if (!it) return toast('Selecione um item (setas ↑ ↓) para mudar a quantidade.');
-  if (isKg(it.unit)) {
+  if (isFractional(it.unit)) {
     return showWeight({
       product: it, unit: it.unit, price: it.unit_price, value: qtyText(it).replace(/\./g, ''), okLabel: 'Aplicar',
       onOk: (kg) => { it.quantity = kg; render(); },
@@ -1557,6 +1564,7 @@ function showQuantity() {
     onOk: ({ q }) => {
       const v = parseQty(q);
       if (!(v > 0)) return 'Informe uma quantidade maior que zero.';
+      if (wholeOnly(it.unit) && !Number.isInteger(v)) return wholeOnlyMessage(it.unit);
       it.quantity = Math.round(v * 1000) / 1000;
       closeModal();
       render();

@@ -278,7 +278,7 @@ function renderReturn(first = false) {
         const q = Number(r.qty[it.item_number] || 0);
         return `<tr class="${q ? '' : 'off'}"><td>${esc(it.product_code)}</td><td>${esc(it.description || '')}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</td>
         <td class="r">${qtyText(it)} ${esc(it.unit || 'UN')}</td><td class="r">${num(it.returned)}</td>
-        <td class="r">${it.left > 0 ? `<span class="stp"><span data-q="${it.item_number}" data-d="-1">−</span>${isKg(it.unit) ? `<input class="kgi" data-kg="${it.item_number}" inputmode="decimal" value="${num(q).replace(/\./g, '')}">` : `<b>${num(q)}</b>`}<span data-q="${it.item_number}" data-d="1">+</span></span>` : '<span class="mut">devolvido</span>'}</td>
+        <td class="r">${it.left > 0 ? `<span class="stp"><span data-q="${it.item_number}" data-d="-1">−</span>${isFractional(it.unit) ? `<input class="kgi" data-kg="${it.item_number}" inputmode="decimal" value="${num(q).replace(/\./g, '')}">` : `<b>${num(q)}</b>`}<span data-q="${it.item_number}" data-d="1">+</span></span>` : '<span class="mut">devolvido</span>'}</td>
         <td class="r">${money((it.net_total / it.quantity) * q)}</td></tr>`;
       }).join('')}</tbody></table></div>
       <div class="three"><div class="fld"><label>2. Cliente${fiscal ? ' (vai na nota de devolução)' : ''}</label><div class="in"><input id="rn" maxlength="60" value="${esc(r.name)}" placeholder="Nome do cliente"></div></div>
@@ -308,7 +308,7 @@ function renderReturn(first = false) {
     r.qty[it.item_number] = Math.max(0, Math.min(it.left, Math.round((Number(r.qty[it.item_number] || 0) + Number(el.dataset.d) * step) * 1000) / 1000));
     renderReturn();
   }));
-  // Quilo: o peso devolvido também pode ser digitado (0,350)
+  // Unidade fracionada: a quantidade devolvida também pode ser digitada (0,350)
   $('#modal').querySelectorAll('[data-kg]').forEach((el) => {
     const it = r.data.items.find((x) => x.item_number === Number(el.dataset.kg));
     el.addEventListener('focus', () => el.select());
