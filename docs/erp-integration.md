@@ -15,6 +15,7 @@ app.use('/api/reports/pdv-sales', pdvSalesReportRoutes); // relatório de vendas
 | POST | `/auth/login` | `{ username, password, terminal }` → token (14 h) |
 | GET | `/health` | Checagem de conexão (sem token) |
 | GET | `/config` | Configuração da loja/caixa |
+| GET | `/usuarios` | Usuários ativos do PDV (só `admin`), para Ajustes → Liberações (PDV 1.23.0) |
 | GET | `/catalogo?limit=&offset=` | Produtos para o catálogo offline |
 | GET | `/clientes?q=` | Busca de clientes (Salvar venda) |
 | POST | `/vendas-salvas/comprovantes` | Gera o link do comprovante da venda salva |

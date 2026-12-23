@@ -9,6 +9,7 @@ import { Router } from 'express';
 import { requirePdvAuth } from '../middleware/requirePdvAuth.js';
 import {
   login,
+  getUsers,
   getConfig,
   getCatalog,
   getCustomers,
@@ -47,6 +48,9 @@ router.use(requirePdvAuth);
 
 // GET /api/pdv/config
 router.get('/config', getConfig);
+
+// GET /api/pdv/usuarios — só administrador (Ajustes → Liberações do caixa)
+router.get('/usuarios', getUsers);
 
 // GET /api/pdv/catalogo?limit=2000&offset=0
 router.get('/catalogo', getCatalog);

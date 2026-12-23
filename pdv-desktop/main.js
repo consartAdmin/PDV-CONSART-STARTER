@@ -65,6 +65,21 @@ function createWindow() {
 ipcMain.handle('store:read', (_e, name, fallback) => readStore(name, fallback));
 ipcMain.handle('store:write', (_e, name, data) => writeStore(name, data));
 
+/* Registro de quem alterou preço, desconto e liberações: só acrescenta linhas, a tela não apaga nem reescreve */
+const AUDIT_FILE = () => path.join(DATA_DIR(), 'registro.jsonl');
+const AUDIT_MAX_READ = 10000;
+ipcMain.handle('audit:append', (_e, entry) => {
+  fs.mkdirSync(DATA_DIR(), { recursive: true });
+  fs.appendFileSync(AUDIT_FILE(), `${JSON.stringify(entry)}\n`);
+  return true;
+});
+ipcMain.handle('audit:read', () => {
+  let text = '';
+  try { text = fs.readFileSync(AUDIT_FILE(), 'utf8'); } catch { return []; }
+  // Linha cortada (PC desligou no meio da gravação) não derruba o resto
+  return text.split('\n').filter(Boolean).slice(-AUDIT_MAX_READ).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+});
+
 /* Resposta que não é JSON (página HTML de erro do servidor/gateway): vira uma frase legível */
 function plainError(text, status, who) {
   const t = String(text || '').trim();
@@ -177,6 +192,11 @@ ipcMain.handle('auth:offline', (_e, { username, password }) => {
   const ok = crypto.timingSafeEqual(hash, Buffer.from(entry.hash, 'hex'));
   return ok ? entry.user : null;
 });
+
+// Quem já entrou neste caixa (sem senha nem hash): lista de usuários quando o ERP não informa a dele
+ipcMain.handle('auth:known', () => Object.values(readStore('users', {}) || {})
+  .map(({ user }) => ({ username: user?.username, full_name: user?.full_name, role: user?.role }))
+  .filter((u) => u.username));
 
 /* ── Impressão do cupom (80 ou 58 mm, Ajustes → Impressão) ────────────────────────────────────── */
 ipcMain.handle('printers:list', async () => {
