@@ -79,8 +79,8 @@ export async function getUsers(req, res) {
     return res.status(403).json({ success: false, error: 'ADMIN_ONLY', message: 'Só o administrador vê os usuários do PDV.' });
   }
   try {
-    const { rows } = await listPdvLogins({ active: true, limit: 200 });
-    return res.json({ success: true, data: rows.map(({ username, full_name, role }) => ({ username, full_name, role })) });
+    const { data } = await listPdvLogins({ active: true, limit: 200 });
+    return res.json({ success: true, data: data.map(({ username, full_name, role }) => ({ username, full_name, role })) });
   } catch (error) {
     return sendError(res, error);
   }
