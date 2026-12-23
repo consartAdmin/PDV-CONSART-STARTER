@@ -314,12 +314,19 @@ function cartTotals() {
 
 function addToCart(product, { quantity = 1, qtyGiven = false, unit, factor = 1, barcode = null, grade, unitChosen = false, unitPriceId } = {}) {
   if (!product) return;
+  // Produto escolhido: fecha a lista da busca antes de abrir qualquer janela (unidade, grade, peso)
+  if (state.results.length) {
+    state.results = [];
+    render();
+  }
   // Digitou o código (sem código de barras): com mais de uma unidade em productsBarCode, o operador escolhe.
   // Pelo código de barras a unidade já vem dele.
   const units = productUnits(product);
   if (!barcode && !unit && !unitChosen && units.length > 1) return showUnitPicker(product, { quantity, qtyGiven, grade });
   // Produto com grade (cor, tamanho…): o operador escolhe a grade antes de entrar no carrinho
   const grades = Array.isArray(product.grades) ? product.grades : [];
+  // Só a grade "Padrão": entra direto, sem perguntar (a grade segue na venda para baixar o estoque dela)
+  if (grades.length && !grade && grades.every(isDefaultGrade)) grade = grades[0];
   if (grades.length && !grade) return showGradePicker(product, { quantity, qtyGiven, unit, factor, barcode, unitChosen: true });
 
   const u = unit || product.unit || 'UN';
@@ -372,6 +379,7 @@ function addToCart(product, { quantity = 1, qtyGiven = false, unit, factor = 1, 
 const wholeOnlyMessage = (unit) => `A unidade ${String(unit).toUpperCase()} só aceita quantidade inteira.`;
 
 const gradeLabel = (g) => String(g?.grade || g?.description || '').trim();
+const isDefaultGrade = (g) => gradeLabel(g).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase() === 'PADRAO';
 
 /* Unidades do produto em productsBarCode (uma por unidade + fator), padrão primeiro. */
 function productUnits(product) {
@@ -630,7 +638,10 @@ const nonFiscalOn = () => Boolean(state.config.features?.non_fiscal);
 function render() {
   if (!state.user) return renderLogin();
   const views = { venda: viewSale, produtos: viewProducts, salvas: viewParked, caixa: viewClosing, vendas: viewHistory };
+  // A tela é refeita a cada mudança: a tabela de itens fica na posição em que o operador deixou
+  const listTop = $('.cartc .rows')?.scrollTop || 0;
   $('#root').innerHTML = shell((views[state.view] || viewSale)());
+  if (listTop && $('.cartc .rows')) $('.cartc .rows').scrollTop = listTop;
   bindShell();
   if (state.view === 'venda') bindSale();
   if (state.view === 'produtos') bindProducts();
@@ -1473,7 +1484,9 @@ document.addEventListener('keydown', (e) => {
   if (state.view === 'venda' && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !state.results.length && state.cart.length) {
     e.preventDefault();
     state.selected = Math.max(0, Math.min(state.cart.length - 1, state.selected + (e.key === 'ArrowDown' ? 1 : -1)));
-    return render();
+    render();
+    $('.row.sel')?.scrollIntoView({ block: 'nearest' }); // setas: a lista acompanha o item selecionado
+    return;
   }
   if (keys[e.key]) {
     e.preventDefault();
