@@ -1537,6 +1537,7 @@ function simpleForm({ title, sub, fields, okLabel, onOk, width }) {
   openModal(`${modalHead(title, sub)}<form class="fm" id="mf">${fields}<div class="err" id="merr"></div></form>
     <div class="mf"><div class="btn" data-close>Cancelar <kbd>Esc</kbd></div><div class="sp"></div><button class="btn pri big" form="mf">${okLabel} <kbd>Enter</kbd></button></div>`, { width });
   const form = $('#mf');
+  form.addEventListener('input', () => { $('#merr').textContent = ''; }); // corrigindo: o erro anterior some
   let busy = false; // conferindo a senha no ERP: um segundo Enter não repete a operação
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2298,7 +2299,7 @@ async function showSetup(firstRun, tab = 'caixa', admin = null) {
     $('#sf').print_width.value = PRINT_PAPERS[Number(e.target.value)].width;
     refreshPreview();
   });
-  $('#sf').addEventListener('input', refreshPreview);
+  $('#sf').addEventListener('input', () => { $('#serr').textContent = ''; refreshPreview(); });
   $('#pdef').addEventListener('click', () => {
     const f = $('#sf');
     const paper = Number(formPrint().print.paper);
