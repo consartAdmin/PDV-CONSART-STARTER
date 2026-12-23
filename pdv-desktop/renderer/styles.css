@@ -294,3 +294,18 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 /* Peso em quilo */
 .kgt{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;color:#475569}.kgt b{font-size:22px;color:#15803d}
 .stp .kgi{width:64px;border:0;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:5px 0;text-align:center;font:inherit;font-weight:700;color:#0f172a;outline:none}
+/* Liberações e Registro (1.23.0) */
+.kb.tight{gap:9px}.kb.tight kbd{margin-right:4px}
+.un u{text-decoration:none}.un.ed{cursor:pointer}.un.ed u{text-decoration:underline dashed var(--g) 1.5px;text-underline-offset:4px}.un.ed:hover u{color:var(--gd)}
+.un s{display:block;font-size:11px;color:#94a3b8;margin-top:4px}
+.was{display:flex;justify-content:space-between;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;background:#f8fafc;font-size:13.5px;color:#475569}.was+.was{margin-top:6px}.was b{color:#0f172a}
+.fm #authbox{grid-template-columns:1fr 1fr}
+.lib .top{display:grid;grid-template-columns:1fr 300px;gap:20px;align-items:center;padding:14px 0;border-bottom:1px solid var(--ln)}
+.lib .top b{font-size:14.5px}.lib .top p{margin:3px 0 0;font-size:12.5px;color:#64748b;line-height:1.4}
+.lib .in select,.lib .in input,.reg .in select{flex:1;width:100%;min-width:0;border:none;outline:none;background:transparent;font:inherit;font-size:14px}
+.lib .cols{display:grid;grid-template-columns:1fr 1.25fr;gap:22px;margin-top:12px}.lib h4{margin:0 0 6px;font-size:13px;display:flex;justify-content:space-between;align-items:center;height:34px}
+.lib #lusers{height:240px;overflow:auto}.lib .lu{margin-bottom:8px}.lib .lu .ln{margin-bottom:0}.lib .lu .results{max-height:190px}.lib .lu .none{padding:9px 12px;font-size:12px;color:#64748b}
+.lib .ln{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:14px}.lib .ln>span:first-child{flex:1}.lib .ln .in{height:40px}
+.lib .ln .u{width:76px;padding:0 8px}.lib .ln .v{width:112px}.lib .ln .n{flex:1;min-width:0}
+.reg .flt{display:flex;gap:10px;align-items:center;margin-bottom:10px}.reg .flt .in{height:40px}.reg .flt .sp{flex:1}
+.reg .regt{height:380px;overflow:auto;border:1px solid var(--ln);border-radius:10px}.reg th{position:sticky;top:0}.reg td{vertical-align:top}.reg .nw{white-space:nowrap}.reg .no{color:#b91c1c}

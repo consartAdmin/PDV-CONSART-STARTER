@@ -33,7 +33,7 @@ import {
   NFCE_NON_FISCAL,
   NFCE_CANCEL_MINUTES,
 } from '../repositories/pdvStarter/pdvStarter.index.js';
-import { verifyCredentials } from '../repositories/pdv_logins/pdv_logins.index.js';
+import { verifyCredentials, list as listPdvLogins } from '../repositories/pdv_logins/pdv_logins.index.js';
 import { signPdvToken } from '../middleware/requirePdvAuth.js';
 
 ensureSchema()
@@ -68,6 +68,19 @@ export async function login(req, res) {
     if (!user) return res.status(401).json({ success: false, message: 'Usuário ou senha inválidos.' });
     const term = String(terminal || 'CAIXA-01').trim().slice(0, 40);
     return res.json({ success: true, token: signPdvToken(user, term), user });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// GET /api/pdv/usuarios — usuários ativos do PDV, para escolher de quem é o limite de desconto (PDV 1.23.0+)
+export async function getUsers(req, res) {
+  if (String(req.pdvUser?.role || '').toLowerCase() !== 'admin') {
+    return res.status(403).json({ success: false, error: 'ADMIN_ONLY', message: 'Só o administrador vê os usuários do PDV.' });
+  }
+  try {
+    const { rows } = await listPdvLogins({ active: true, limit: 200 });
+    return res.json({ success: true, data: rows.map(({ username, full_name, role }) => ({ username, full_name, role })) });
   } catch (error) {
     return sendError(res, error);
   }

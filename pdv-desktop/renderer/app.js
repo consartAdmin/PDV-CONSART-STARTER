@@ -40,6 +40,9 @@ const state = {
   selected: -1,
   customer: { doc: '', name: '' },
   saleDiscount: 0,
+  discountAuth: null, // supervisor que autorizou o total de descontos { by, amount, pct }
+  priceKey: false, // item acabou de ser selecionado (clique ou setas): a tecla M altera o preço
+  saleRef: null, // liga os registros de Ajustes → Registro ao número da venda
   freight: null, // { value, delivery: { doc, name, zip, street, number, complement, district, city, state, phone } }
   view: 'venda',
   results: [],
@@ -263,6 +266,7 @@ function applyCustomerPrices() {
   let changed = 0;
   for (const it of state.cart) {
     if (before && it.added_at && it.added_at < before) continue;
+    if (it.price_from != null) continue; // preço alterado no caixa: fica como foi autorizado
     const product = state.byCode.get(String(it.product_code));
     if (!product) continue;
     const p = priceFor(product, customerPriceId(), it.unit_price_id);
@@ -347,7 +351,7 @@ function addToCart(product, { quantity = 1, qtyGiven = false, unit, factor = 1, 
   const gradeId = grade?.product_grade_id || null;
   const existing = state.cart.findIndex((it) => it.product_code === product.product_code && it.unit === u
     && Number(it.unit_factor || 1) === Number(factor || 1) && (it.product_grade_id || null) === gradeId && !it.discount
-    && it.unit_price === price
+    && it.unit_price === price && it.price_from == null
     // Venda salva reaberta: o que já estava salvo fica na linha dele, com a data em que foi incluído
     && !(state.parkedMeta && it.added_at && it.added_at < state.parkedMeta.reopened_at));
   if (existing >= 0) {
@@ -497,6 +501,8 @@ function clearSale() {
   state.selected = -1;
   state.customer = { doc: '', name: '' };
   state.saleDiscount = 0;
+  state.discountAuth = null;
+  state.saleRef = null;
   state.freight = null;
   state.results = [];
   state.parkedMeta = null;
@@ -709,8 +715,8 @@ function renderHeaderOnly() {
 }
 
 function keysBar() {
-  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F8', 'Frete'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
-  return `<footer class="kb">${k.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('')}<span class="sp"></span>
+  const k = [['F2', 'Buscar'], ['F3', 'Quantidade'], ['F4', 'Desconto'], ...(priceChangeOn() ? [['M', 'Preço']] : []), ['F5', 'Cliente/CPF'], ['F6', 'Sangria'], ['F7', 'Suprimento'], ['F8', 'Frete'], ['F9', 'Salvar venda'], ['Del', 'Remover item'], ['F10', 'Finalizar'], ['Esc', 'Cancelar']];
+  return `<footer class="kb${priceChangeOn() ? ' tight' : ''}">${k.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('')}<span class="sp"></span>
     <span class="ver">Consart Starter v${esc(state.version || '1.0')} · Fila: <b id="fila">${state.queue.length}</b></span></footer>`;
 }
 
@@ -728,11 +734,12 @@ function viewSale() {
   const fallback = state.catalog.filter((p) => p.image_url && Number(p.sale_price) > 0).slice(0, 6).map((p) => p.product_code);
   const favs = [...new Set([...favCodes, ...fallback])].slice(0, 6).map((c) => state.byCode.get(c));
 
+  const canPrice = priceChangeOn();
   const rows = state.cart.map((it, i) => `
     <div class="row ${i === state.selected ? 'sel' : ''}" data-row="${i}"><span class="n">${i + 1}</span>${thumb(it)}
-      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${it.price_id ? ` · <em class="ptag">${icon('tag', 11)} ${esc(priceTableName(it.price_id))}${it.unit_price_id && Number(it.unit_price_id) === Number(it.price_id) ? ' (da unidade)' : ''}</em>` : (customerPriceId() && !(state.parkedMeta && it.added_at < state.parkedMeta.reopened_at) ? ' · <em class="ptag off">Preço padrão (fora da tabela)</em>' : '')}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
+      <div class="pd"><b>${esc(it.description)}${it.grade_name ? ` <em class="gtag">${esc(it.grade_name)}</em>` : ''}</b><span>Cód. ${esc(it.product_code)}${it.barcode ? ` · EAN ${esc(it.barcode)}` : ''}${it.unit_factor > 1 ? ` · ${esc(it.unit)} c/ ${num(it.unit_factor)}` : ''}${it.price_id ? ` · <em class="ptag">${icon('tag', 11)} ${esc(priceTableName(it.price_id))}${it.unit_price_id && Number(it.unit_price_id) === Number(it.price_id) ? ' (da unidade)' : ''}</em>` : (customerPriceId() && !(state.parkedMeta && it.added_at < state.parkedMeta.reopened_at) ? ' · <em class="ptag off">Preço padrão (fora da tabela)</em>' : '')}${it.price_from != null ? ` · <em class="ptag">${icon('tag', 11)} Preço alterado · ${esc(it.price_by || '')}</em>` : ''}${state.parkedMeta && it.added_at ? ` · <em class="addt ${it.added_at < state.parkedMeta.reopened_at ? '' : 'new'}">${icon('clock', 11)} ${it.added_at < state.parkedMeta.reopened_at ? `Incluído ${when(it.added_at)}` : `Novo · ${hhmm(it.added_at)}`}</em>` : ''}</span></div>
       <div class="qty"><i data-dec="${i}">${icon('minus', 14)}</i><b>${qtyText(it)}</b><i data-inc="${i}">${icon('plus', 14)}</i></div>
-      <span class="un">${money(it.unit_price)}</span>
+      <span class="un${canPrice ? ' ed' : ''}" ${canPrice ? `data-price="${i}" title="Alterar preço (duplo clique, ou selecione o item e aperte M)"` : ''}><u>${money(it.unit_price)}</u>${it.price_from != null ? `<s>${money(it.price_from)}</s>` : ''}</span>
       ${it.discount ? `<span class="dsc">− ${money(it.discount)}</span>` : '<span class="mut">—</span>'}
       <b class="tt">${money(lineGross(it) - it.discount)}</b>
       <span class="rm" data-rm="${i}">${icon('trash', 16)}</span></div>`).join('');
@@ -1017,6 +1024,8 @@ async function parkCurrentSale(label, notes, customer) {
     notes,
     customer: cust,
     saleDiscount: state.saleDiscount,
+    ...(state.discountAuth ? { discountAuth: state.discountAuth } : {}),
+    ...(state.saleRef ? { saleRef: state.saleRef } : {}),
     ...(state.freight ? { freight: state.freight.value, delivery: state.freight.delivery } : {}),
     cart: state.cart.map((it) => ({ ...it, added_at: it.added_at || now })),
     links: meta?.links || [],
@@ -1090,6 +1099,8 @@ async function resumeParked(id) {
   state.cart = p.cart.map((it) => ({ ...it, added_at: it.added_at || p.saved_at || createdAt }));
   state.customer = { doc: '', name: '', ...p.customer };
   state.saleDiscount = Number(p.saleDiscount) || 0;
+  state.discountAuth = p.discountAuth || null;
+  state.saleRef = p.saleRef || null;
   state.freight = Number(p.freight) > 0 && p.delivery ? { value: Number(p.freight), delivery: p.delivery } : null;
   state.parkedMeta = {
     id: p.id,
@@ -1297,10 +1308,17 @@ function bindSale() {
   });
   document.querySelectorAll('[data-res]').forEach((el) => el.addEventListener('click', () => pickResult(Number(el.dataset.res))));
   document.querySelectorAll('[data-fav]').forEach((el) => el.addEventListener('click', () => addToCart(state.byCode.get(el.dataset.fav))));
-  document.querySelectorAll('[data-row]').forEach((el) => el.addEventListener('click', () => { state.selected = Number(el.dataset.row); render(); }));
+  document.querySelectorAll('[data-row]').forEach((el) => el.addEventListener('click', () => { state.selected = Number(el.dataset.row); state.priceKey = true; render(); }));
   document.querySelectorAll('[data-inc]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); changeQty(Number(el.dataset.inc), 1); }));
   document.querySelectorAll('[data-dec]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); changeQty(Number(el.dataset.dec), -1); }));
   document.querySelectorAll('[data-rm]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); removeItem(Number(el.dataset.rm)); }));
+  document.querySelectorAll('[data-price]').forEach((el) => el.addEventListener('click', (e) => { 
+    // O 1º clique seleciona a linha e refaz a tela, então o duplo clique é contado aqui (detail), sem o evento dblclick
+    if (e.detail < 2) return;
+    e.stopPropagation();
+    state.selected = Number(el.dataset.price);
+    showPriceChange();
+  }));
   document.querySelectorAll('[data-pay]').forEach((el) => el.addEventListener('click', () => showPayment(el.dataset.pay)));
 }
 
@@ -1366,8 +1384,8 @@ function removeItem(i) {
 
 async function action(act) {
   switch (act) {
-    case 'settings': return showSetup(false);
-    case 'print-settings': return showSetup(false, 'impressao');
+    case 'settings': return openSettings();
+    case 'print-settings': return openSettings('impressao');
     case 'logout': return logout();
     case 'customer': return showCustomer();
     case 'discount': return showDiscount();
@@ -1484,6 +1502,7 @@ document.addEventListener('keydown', (e) => {
   if (state.view === 'venda' && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !state.results.length && state.cart.length) {
     e.preventDefault();
     state.selected = Math.max(0, Math.min(state.cart.length - 1, state.selected + (e.key === 'ArrowDown' ? 1 : -1)));
+    state.priceKey = true;
     render();
     $('.row.sel')?.scrollIntoView({ block: 'nearest' }); // setas: a lista acompanha o item selecionado
     return;
@@ -1517,11 +1536,18 @@ function modalHead(title, sub, closable = true) {
 function simpleForm({ title, sub, fields, okLabel, onOk, width }) {
   openModal(`${modalHead(title, sub)}<form class="fm" id="mf">${fields}<div class="err" id="merr"></div></form>
     <div class="mf"><div class="btn" data-close>Cancelar <kbd>Esc</kbd></div><div class="sp"></div><button class="btn pri big" form="mf">${okLabel} <kbd>Enter</kbd></button></div>`, { width });
-  $('#mf').addEventListener('submit', async (e) => {
+  const form = $('#mf');
+  let busy = false; // conferindo a senha no ERP: um segundo Enter não repete a operação
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const data = Object.fromEntries(new FormData($('#mf')).entries());
-    const err = await onOk(data);
-    if (err) $('#merr').textContent = err;
+    if (busy) return;
+    busy = true;
+    try {
+      const err = await onOk(Object.fromEntries(new FormData(form).entries()));
+      if (err && form.isConnected) $('#merr').textContent = err;
+    } finally {
+      busy = false;
+    }
   });
 }
 
@@ -1579,39 +1605,6 @@ function showQuantity() {
       if (!(v > 0)) return 'Informe uma quantidade maior que zero.';
       if (wholeOnly(it.unit) && !Number.isInteger(v)) return wholeOnlyMessage(it.unit);
       it.quantity = Math.round(v * 1000) / 1000;
-      closeModal();
-      render();
-      return null;
-    },
-  });
-}
-
-function showDiscount() {
-  if (!state.cart.length) return toast('Adicione itens antes de dar desconto.');
-  const it = state.cart[state.selected];
-  const t = cartTotals();
-  simpleForm({
-    title: 'Desconto',
-    sub: `Total atual ${money(t.total)}`,
-    fields: `<label>Aplicar em</label><div class="in"><select name="target">${it ? `<option value="item">Item selecionado: ${esc(it.description)}</option>` : ''}<option value="sale" ${it ? '' : 'selected'}>Venda inteira</option></select></div>
-      <label>Desconto (valor em R$ ou percentual, ex.: 5%)</label><div class="in"><input name="v" placeholder="0,00 ou 5%"></div>`,
-    okLabel: 'Aplicar',
-    onOk: ({ target, v }) => {
-      const raw = String(v || '').trim();
-      const isPct = raw.endsWith('%');
-      const value = parseMoney(raw);
-      if (!(value >= 0)) return 'Valor inválido.';
-      if (target === 'item' && it) {
-        const gross = lineGross(it);
-        const d = round2(isPct ? gross * value / 100 : value);
-        if (d > gross) return 'Desconto maior que o valor do item.';
-        it.discount = d;
-      } else {
-        const base = t.subtotal - t.itemDiscounts;
-        const d = round2(isPct ? base * value / 100 : value);
-        if (d > base) return 'Desconto maior que o valor da venda.';
-        state.saleDiscount = d;
-      }
       closeModal();
       render();
       return null;
@@ -1868,6 +1861,7 @@ function showPayment(method, { nonFiscal = false } = {}) {
   if (!state.session) return showOpenCash();
   const t = cartTotals();
   if (t.total < 0) return toast('Desconto maior que o total.', 'err');
+  if (!state.pay && !discountCleared(() => showPayment(method, { nonFiscal }))) return null;
   if (!state.pay) state.pay = { method: method || 'DINHEIRO', entry: '', payments: [], print: true, nonFiscal };
   if (method) state.pay.method = method;
   renderPayment();
@@ -2065,6 +2059,8 @@ async function concludeSale() {
       status: 'NA_FILA',
     };
 
+    if (state.saleRef) audit({ type: 'sale', ref: state.saleRef, number: record.number });
+
     state.queue.push({ payload, at: soldAt });
     await persistQueue();
     state.history.unshift(record);
@@ -2187,7 +2183,7 @@ function renderLogin() {
       <div class="lgs" id="lst"><span class="chip"><i style="background:#94a3b8"></i>Verificando ERP…</span><span class="mut">Catálogo: ${num(state.catalog.length)} produtos${state.catalogAt ? ` · ${hhmm(state.catalogAt)}` : ''}</span></div></form></div></div>`;
   const form = $('#lf');
   form.querySelector(localStorage.getItem('pdv-last-user') ? '[name=password]' : '[name=username]').focus();
-  $('#cfg').addEventListener('click', () => showSetup(false));
+  $('#cfg').addEventListener('click', () => openSettings());
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { username, password } = Object.fromEntries(new FormData(form).entries());
@@ -2217,13 +2213,14 @@ function renderLogin() {
   });
 }
 
-async function showSetup(firstRun, tab = 'caixa') {
+// admin = administrador que abriu os ajustes (openSettings); sem ele, Liberações e Registro não aparecem
+async function showSetup(firstRun, tab = 'caixa', admin = null) {
   const printers = await window.pdv.printers().catch(() => []);
   const c = state.config;
   const pr = printSettings(c);
   const fontOpts = [[9, 'Bem pequena'], [10, 'Pequena'], [11, 'Normal'], [12, 'Grande'], [13, 'Maior'], [14, 'Bem grande']];
   openModal(`${modalHead(firstRun ? 'Configurar este caixa' : 'Ajustes do caixa', 'Fica salvo neste computador', !firstRun)}
-    <div class="tabs" id="stabs"><span data-tab="caixa">${icon('store', 16)} Caixa</span><span data-tab="impressao">${icon('printer', 16)} Impressão</span></div>
+    <div class="tabs" id="stabs"><span data-tab="caixa">${icon('store', 16)} Caixa</span><span data-tab="impressao">${icon('printer', 16)} Impressão</span>${admin ? `<span data-tab="liberacoes">${icon('shield', 16)} Liberações</span><span data-tab="registro">${icon('clock', 16)} Registro</span>` : ''}</div>
     <form class="fm" id="sf">
      <div class="tabp" data-tabp="caixa">
       <label>Chave do PDV</label><div class="in"><input name="activationKey" value="${esc(c.activationKey || '')}" placeholder="pdv_..." autocomplete="off" spellcheck="false"></div>
@@ -2261,8 +2258,9 @@ async function showSetup(firstRun, tab = 'caixa') {
       </div>
       <div class="prv"><div class="prvh">Prévia do cupom</div><div class="prvb"><iframe id="pframe" title="Prévia do cupom" sandbox=""></iframe></div><div class="prvf" id="pinfo"></div></div>
      </div>
+     ${admin ? releasesTab() + auditTab() : ''}
       <div class="err" id="serr"></div></form>
-    <div class="mf">${firstRun ? '' : '<div class="btn" data-close>Cancelar</div>'}<div class="sp"></div><button class="btn pri big" form="sf">Salvar</button></div>`, { width: 820, lock: firstRun });
+    <div class="mf">${firstRun ? '' : '<div class="btn" data-close>Cancelar</div>'}<div class="sp"></div><button class="btn pri big" form="sf">Salvar</button></div>`, { width: admin ? 940 : 820, lock: firstRun });
 
   const showTab = (t) => {
     $('#modal').querySelectorAll('[data-tab]').forEach((el) => el.classList.toggle('on', el.dataset.tab === t));
@@ -2270,6 +2268,10 @@ async function showSetup(firstRun, tab = 'caixa') {
   };
   $('#stabs').addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) showTab(t.dataset.tab); });
   showTab(tab);
+  if (admin) {
+    bindReleasesTab(admin);
+    bindAuditTab();
+  }
 
   // Ajustes de impressão do formulário (ainda não salvos), para a prévia e o teste
   const formPrint = () => {
@@ -2313,6 +2315,12 @@ async function showSetup(firstRun, tab = 'caixa') {
 
   $('#sf').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (admin) {
+      // Antes da ativação: liberações valem mesmo sem internet
+      const next = readReleasesTab();
+      if (next.error) { showTab('liberacoes'); $('#serr').textContent = next.error; return; }
+      await saveReleases(next.value, admin);
+    }
     const data = Object.fromEntries(new FormData($('#sf')).entries());
     data.print = formPrint().print;
     for (const k of Object.keys(data)) if (k.startsWith('print_')) delete data[k];
