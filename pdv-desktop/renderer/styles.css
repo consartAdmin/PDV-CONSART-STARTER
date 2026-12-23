@@ -131,6 +131,13 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink);border
 .results{position:absolute;top:48px;left:0;right:0;background:#fff;border:1px solid var(--ln);border-radius:12px;box-shadow:0 20px 40px rgba(2,6,23,.18);z-index:20;max-height:420px;overflow:auto}
 .res{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid #f1f5f9;cursor:pointer}
 .res.on{background:#f0fdf4}.res .pd b{font-size:13px}.res .pr{font-weight:700;color:var(--gd)}.res .stk{font-size:11px;color:var(--mut);width:80px;text-align:right}
+/* Busca de produto (F2): a lista é mais larga que o campo, para o nome do produto aparecer inteiro */
+.srch .results{right:auto;width:clamp(100%,calc(100vw - 420px),900px);max-height:min(600px,calc(100vh - 110px))}
+.srch .res{gap:16px;padding:10px 16px}
+.srch .res .th{flex:none;width:56px;height:46px}.srch .res .ph{flex:none}.srch .res .th img{max-width:50px;max-height:42px}
+.srch .res .pd b{font-size:15px;white-space:normal;overflow-wrap:anywhere;line-height:1.25}.srch .res .pd span{font-size:12.5px;margin-top:2px}
+.srch .res .stk{flex:none;width:auto;min-width:96px;font-size:12.5px;white-space:nowrap}
+.srch .res .pr{flex:none;min-width:100px;text-align:right;font-size:16px;white-space:nowrap}
 .chip.off{background:#fef2f2;color:#b91c1c;border-color:#fecaca}.chip.off i{background:#ef4444}
 .chip.warn{background:#fffbeb;color:#92400e;border-color:#fde68a}.chip.warn i{background:#f59e0b}
 .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--mut);padding:30px;text-align:center}
